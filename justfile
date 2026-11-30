@@ -1,3 +1,5 @@
+set windows-shell := ["pwsh", "-NoLogo", "-NoProfile", "-Command"]
+
 default:
     @just --list
 
@@ -17,7 +19,8 @@ test:
 fmt:
     cargo fmt --all
 
-# Check formatting and lints
+# Check formatting, code and workflow lints
 lint:
     cargo fmt --all --check
     cargo clippy --workspace --all-targets -- --deny warnings
+    actionlint
