@@ -1,4 +1,5 @@
 mod daemon;
+mod watch;
 
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::process::ExitCode;
@@ -7,7 +8,9 @@ use clap::{Parser, Subcommand};
 use homekeeper_core::accept::{Target, accept};
 use homekeeper_core::allow::Case;
 use homekeeper_core::check::{baseline_root, check_root};
-use homekeeper_core::config::{Config, Root, default_allow, default_roots, escape_path, template};
+use homekeeper_core::config::{
+    Config, Root, default_allow, default_roots, template, watch_path_text,
+};
 use homekeeper_core::edit::{Scope, allow};
 use homekeeper_core::expand::expand;
 use homekeeper_core::pending::PendingItem;
@@ -98,6 +101,16 @@ enum Command {
         global: bool,
     },
 
+    /// Add, remove or list watched folders.
+    Watch {
+        #[command(subcommand)]
+        action: watch::Action,
+    },
+
+    /// Show whether the daemon runs, and how many folders and pending
+    /// entries there are.
+    Status,
+
     /// Take the baseline again, accepting everything in the folder now.
     Baseline {
         /// Watched folders to take it for [default: all]
@@ -108,7 +121,7 @@ enum Command {
 /// Something new was found.
 const FOUND: u8 = 1;
 /// Something went wrong.
-const FAILED: u8 = 2;
+pub(crate) const FAILED: u8 = 2;
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -139,6 +152,8 @@ fn run(cli: Cli) -> Result<u8, String> {
         Command::Pending => pending(&store),
         Command::Accept { paths, pending } => accept_entries(&store, &paths, pending),
         Command::Allow { rules, root, .. } => allow_rules(&store, &rules, root.as_deref()),
+        Command::Watch { action } => watch::run(&store, action),
+        Command::Status => status(&store),
         Command::Init { watch } => init(&store, &watch),
         Command::Baseline { roots } => baseline(&store, &roots),
     }
@@ -172,8 +187,11 @@ fn init(store: &Store, watch: &[PathBuf]) -> Result<u8, String> {
         watch
             .iter()
             .map(|path| {
-                let absolute = std::path::absolute(path).map_err(|error| error.to_string())?;
-                escape_path(&absolute)
+                let absolute: PathBuf = std::path::absolute(path)
+                    .map_err(|error| error.to_string())?
+                    .components()
+                    .collect();
+                watch_path_text(&absolute, &home)
                     .ok_or_else(|| format!("{} is not valid Unicode", path.display()))
             })
             .collect::<Result<_, _>>()?
@@ -303,6 +321,19 @@ fn still_pending(store: &Store, roots: &Roots) -> Result<Vec<PendingItem>, Strin
                 })
         })
         .collect())
+}
+
+fn status(store: &Store) -> Result<u8, String> {
+    let daemon = match store.daemon_running().map_err(|error| error.to_string())? {
+        Some(Some(pid)) => format!("running (pid {pid})"),
+        Some(None) => "running".to_owned(),
+        None => "not running".to_owned(),
+    };
+    println!("daemon   {daemon}");
+    let roots = load_roots(store)?;
+    println!("folders  {}", roots.len());
+    println!("pending  {}", still_pending(store, &roots)?.len());
+    Ok(0)
 }
 
 fn pending(store: &Store) -> Result<u8, String> {

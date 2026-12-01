@@ -1,10 +1,10 @@
-//! Editing the config file: adding allow rules, keeping its comments and
-//! formatting.
+//! Editing the config file: adding allow rules and watched folders, keeping
+//! its comments and formatting.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use toml_edit::{Array, DocumentMut, Item, Table, value};
+use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, value};
 
 use crate::allow::{AllowError, Allowlist, Case};
 use crate::config::{Config, ConfigError};
@@ -34,6 +34,8 @@ pub enum EditError {
     NoSuchRoot(PathBuf),
     #[error("`allow` in {0} is not a list")]
     NotAList(String),
+    #[error("`watch` in the config is not a list of [[watch]] tables")]
+    NotWatchTables,
 }
 
 /// Adds `rules` to `scope` in the config, under the state lock. Returns, for
@@ -55,6 +57,98 @@ pub fn allow(
         store.write_config(&edited)?;
     }
     Ok(added)
+}
+
+/// Adds a `[[watch]]` table for `path`, written as in the config (see
+/// [`crate::config::watch_path_text`]), under the state lock. Fails when the
+/// folder is watched already.
+pub fn add_root(
+    store: &Store,
+    home: &Path,
+    var: impl Fn(&str) -> Option<OsString>,
+    path: &str,
+    recursive: bool,
+) -> Result<(), EditError> {
+    let _lock = store.lock_state()?;
+    let edited = add_root_text(&store.read_config()?, path, recursive)?;
+    Config::parse(&edited, home, &var)?;
+    store.write_config(&edited)?;
+    Ok(())
+}
+
+/// Removes the `[[watch]]` table whose path expands to `root`, under the
+/// state lock.
+pub fn remove_root(
+    store: &Store,
+    home: &Path,
+    var: impl Fn(&str) -> Option<OsString>,
+    root: &Path,
+) -> Result<(), EditError> {
+    let _lock = store.lock_state()?;
+    let edited = remove_root_text(&store.read_config()?, root, home, &var)?;
+    Config::parse(&edited, home, &var)?;
+    store.write_config(&edited)?;
+    Ok(())
+}
+
+/// Adds a `[[watch]]` table for `path` to the config `text`.
+pub fn add_root_text(text: &str, path: &str, recursive: bool) -> Result<String, EditError> {
+    let mut document: DocumentMut = text.parse()?;
+    // Comments after the last table belong to the document's end; keep them
+    // above the new table, where they were, instead of below it.
+    let trailing = document.trailing().as_str().unwrap_or_default().to_owned();
+    document.set_trailing("");
+    let watches = document
+        .entry("watch")
+        .or_insert_with(|| Item::ArrayOfTables(ArrayOfTables::new()))
+        .as_array_of_tables_mut()
+        .ok_or(EditError::NotWatchTables)?;
+    let mut table = Table::new();
+    if !trailing.trim().is_empty() {
+        let blank = if trailing.ends_with("\n\n") { "" } else { "\n" };
+        table.decor_mut().set_prefix(format!("{trailing}{blank}"));
+    }
+    table.insert("path", value(path));
+    if recursive {
+        table.insert("recursive", value(true));
+    }
+    watches.push(table);
+    Ok(document.to_string())
+}
+
+/// Removes the `[[watch]]` table whose path expands to `root` from the
+/// config `text`.
+pub fn remove_root_text(
+    text: &str,
+    root: &Path,
+    home: &Path,
+    var: impl Fn(&str) -> Option<OsString>,
+) -> Result<String, EditError> {
+    let mut document: DocumentMut = text.parse()?;
+    let watches = document
+        .get_mut("watch")
+        .and_then(Item::as_array_of_tables_mut)
+        .ok_or_else(|| EditError::NoSuchRoot(root.to_owned()))?;
+    let index = watches
+        .iter()
+        .position(|watch| watch_matches(watch, root, home, &var))
+        .ok_or_else(|| EditError::NoSuchRoot(root.to_owned()))?;
+    watches.remove(index);
+    Ok(document.to_string())
+}
+
+/// Whether the `[[watch]]` table's path expands to `root`.
+fn watch_matches(
+    watch: &Table,
+    root: &Path,
+    home: &Path,
+    var: impl Fn(&str) -> Option<OsString>,
+) -> bool {
+    watch
+        .get("path")
+        .and_then(Item::as_str)
+        .and_then(|path| expand(path, home, var).ok())
+        .is_some_and(|path| path == root)
 }
 
 /// Adds `rules` to `scope` in the config `text`. Returns the new text and,
@@ -84,13 +178,7 @@ pub fn add_rules(
                 .ok_or_else(|| EditError::NoSuchRoot(root.clone()))?;
             let table = watches
                 .iter_mut()
-                .find(|watch| {
-                    watch
-                        .get("path")
-                        .and_then(Item::as_str)
-                        .and_then(|path| expand(path, home, &var).ok())
-                        .is_some_and(|path| path == *root)
-                })
+                .find(|watch| watch_matches(watch, root, home, &var))
                 .ok_or_else(|| EditError::NoSuchRoot(root.clone()))?;
             (table, format!("the [[watch]] of {}", root.display()))
         }
@@ -195,6 +283,48 @@ allow = [\"nvim\"]
         assert!(matches!(
             add(CONFIG, &scope, &["x"]),
             Err(EditError::NoSuchRoot(path)) if path == home().join("Documents")
+        ));
+    }
+
+    #[test]
+    fn adds_watch_table_keeping_comments() {
+        let text = add_root_text(CONFIG, "~/Documents", true).unwrap();
+        assert!(text.contains("# My config."));
+        assert!(
+            text.ends_with("[[watch]]\npath = \"~/Documents\"\nrecursive = true\n"),
+            "{text}"
+        );
+        let config = parse(&text);
+        assert_eq!(config.roots[2].path, home().join("Documents"));
+        assert!(config.roots[2].recursive);
+    }
+
+    #[test]
+    fn adds_first_watch_table() {
+        let text = add_root_text("", "~", false).unwrap();
+        assert_eq!(parse(&text).roots[0].path, home());
+    }
+
+    #[test]
+    fn keeps_comment_only_header_on_top() {
+        let text = add_root_text("# Header.\n", "~", false).unwrap();
+        assert_eq!(text, "# Header.\n\n[[watch]]\npath = \"~\"\n");
+    }
+
+    #[test]
+    fn removes_matching_watch_table() {
+        let text = remove_root_text(CONFIG, &home().join(".config"), &home(), |_| None).unwrap();
+        let config = parse(&text);
+        assert_eq!(config.roots.len(), 1);
+        assert_eq!(config.roots[0].path, home());
+        assert!(text.contains("# Allowed everywhere."));
+    }
+
+    #[test]
+    fn removing_unwatched_root_fails() {
+        assert!(matches!(
+            remove_root_text(CONFIG, &home().join("Documents"), &home(), |_| None),
+            Err(EditError::NoSuchRoot(_))
         ));
     }
 

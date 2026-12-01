@@ -277,3 +277,14 @@ fn keeps_running_on_invalid_config() {
     fs::write(folders.root.path().join(".junk"), "").unwrap();
     assert_eq!(daemon.next_line(), folders.path(".junk"));
 }
+
+#[test]
+fn status_shows_running_daemon() {
+    let folders = Folders::new(&[".junk"]);
+    let daemon = Daemon::start(&folders);
+    assert_eq!(daemon.next_line(), folders.path(".junk"));
+    let output = folders.homekeeper(&["status"]).output().unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.starts_with("daemon   running"), "{stdout}");
+    assert!(stdout.ends_with("pending  1\n"), "{stdout}");
+}

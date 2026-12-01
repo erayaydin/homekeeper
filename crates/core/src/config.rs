@@ -120,10 +120,26 @@ pub fn default_allow() -> &'static [&'static str] {
     }
 }
 
-/// Writes `path` as a watch path: `$` doubled so it is not read as a
-/// variable. `None` when the path is not valid Unicode.
-pub fn escape_path(path: &Path) -> Option<String> {
-    path.to_str().map(|path| path.replace('$', "$$"))
+/// Writes the absolute `path` as a watch path: `~/…` when it is under
+/// `home`, so the config works for the same folder on other machines, and
+/// `$` doubled so it is not read as a variable. `None` when the path is not
+/// valid Unicode.
+pub fn watch_path_text(path: &Path, home: &Path) -> Option<String> {
+    let escape = |text: &str| text.replace('$', "$$");
+    match path.strip_prefix(home) {
+        Ok(rest) => {
+            let parts = rest
+                .iter()
+                .map(|part| part.to_str().map(escape))
+                .collect::<Option<Vec<_>>>()?;
+            Some(if parts.is_empty() {
+                "~".to_owned()
+            } else {
+                format!("~/{}", parts.join("/"))
+            })
+        }
+        Err(_) => path.to_str().map(escape),
+    }
 }
 
 /// A commented config file watching `roots` (watch paths as written in the
@@ -280,10 +296,24 @@ mod tests {
     }
 
     #[test]
-    fn escaped_path_keeps_dollar_signs() {
+    fn watch_path_text_keeps_dollar_signs() {
         let path = home().join("$weird");
-        let text = template(&[escape_path(&path).unwrap()], &[]);
+        let text = template(&[watch_path_text(&path, &home()).unwrap()], &[]);
         assert_eq!(parse(&text).unwrap().roots[0].path, path);
+    }
+
+    #[test]
+    fn watch_path_text_uses_tilde_under_home() {
+        assert_eq!(watch_path_text(&home(), &home()).unwrap(), "~");
+        assert_eq!(
+            watch_path_text(&home().join(".config").join("app"), &home()).unwrap(),
+            "~/.config/app"
+        );
+        let elsewhere = home().parent().unwrap().join("shared");
+        assert_eq!(
+            watch_path_text(&elsewhere, &home()).unwrap(),
+            elsewhere.to_str().unwrap()
+        );
     }
 
     #[test]

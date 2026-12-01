@@ -287,6 +287,36 @@ impl Store {
         replace_file(&path, baseline.to_text().as_bytes())
             .map_err(|source| StoreError::Write { path, source })
     }
+
+    /// Deletes the root's baseline, if it has one.
+    pub fn remove_baseline(&self, root: &Path) -> Result<(), StoreError> {
+        let path = self.baseline_path(root);
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(source) => Err(StoreError::Write { path, source }),
+        }
+    }
+
+    /// Whether a daemon is running: `Some` with its PID when known. Only
+    /// tests the daemon lock; neither keeps nor changes it.
+    pub fn daemon_running(&self) -> Result<Option<Option<u32>>, StoreError> {
+        let path = self.state_dir.join("daemon.lock");
+        let file = match fs::File::open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(source) => return Err(StoreError::Lock { path, source }),
+        };
+        match file.try_lock_shared() {
+            Ok(()) => Ok(None),
+            Err(fs::TryLockError::WouldBlock) => Ok(Some(
+                fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|text| text.trim().parse().ok()),
+            )),
+            Err(fs::TryLockError::Error(source)) => Err(StoreError::Lock { path, source }),
+        }
+    }
 }
 
 /// Writes `bytes` to a temporary file next to `path`, then renames it over
@@ -357,6 +387,17 @@ mod tests {
         }
         drop(lock);
         assert!(store.lock_daemon().is_ok());
+    }
+
+    #[test]
+    fn daemon_running_follows_the_lock() {
+        let state = tempfile::tempdir().unwrap();
+        let store = Store::new("config", state.path());
+        assert_eq!(store.daemon_running().unwrap(), None);
+        let lock = store.lock_daemon().unwrap();
+        assert!(store.daemon_running().unwrap().is_some());
+        drop(lock);
+        assert_eq!(store.daemon_running().unwrap(), None);
     }
 
     #[test]
