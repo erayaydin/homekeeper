@@ -15,6 +15,7 @@ homekeeper-core = { path = "crates/core" }
 ignore = "0.4"
 notify = "9"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 tempfile = "3"
 thiserror = "2"
 toml = "1"

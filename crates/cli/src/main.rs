@@ -55,6 +55,9 @@ enum Command {
     /// stopped.
     Daemon,
 
+    /// List new entries that were reported and not yet decided on.
+    Pending,
+
     /// Take the baseline again, accepting everything in the folder now.
     Baseline {
         /// Watched folders to take it for [default: all]
@@ -93,6 +96,7 @@ fn run(cli: Cli) -> Result<u8, String> {
     match cli.command {
         Command::Check => check(&store),
         Command::Daemon => daemon::run(&store),
+        Command::Pending => pending(&store),
         Command::Init { watch } => init(&store, &watch),
         Command::Baseline { roots } => baseline(&store, &roots),
     }
@@ -234,6 +238,22 @@ fn warn(problems: &Problems) {
     for error in &problems.unencodable {
         eprintln!("warning: {error}");
     }
+}
+
+fn pending(store: &Store) -> Result<u8, String> {
+    let pending = store.load_pending().map_err(|error| error.to_string())?;
+    for item in pending.iter() {
+        println!("{}", show(&item.root.join(&item.path), item.is_dir));
+    }
+    eprintln!(
+        "{} pending",
+        if pending.is_empty() {
+            "nothing".to_owned()
+        } else {
+            pending.len().to_string()
+        }
+    );
+    Ok(0)
 }
 
 fn check(store: &Store) -> Result<u8, String> {

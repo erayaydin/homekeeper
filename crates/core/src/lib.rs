@@ -6,6 +6,7 @@ pub mod check;
 pub mod config;
 pub mod engine;
 pub mod expand;
+pub mod pending;
 pub mod roots;
 pub mod scan;
 pub mod store;

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use homekeeper_core::allow::Case;
 use homekeeper_core::config::Config;
 use homekeeper_core::engine::{Engine, Notice};
+use homekeeper_core::pending::Pending;
 use homekeeper_core::roots::Roots;
 use homekeeper_core::store::Store;
 use homekeeper_core::watch::Signal;
@@ -30,7 +31,7 @@ fn setup(names: &[&str]) -> Setup {
     Setup {
         root,
         _state: state,
-        engine: Engine::new(roots, Duration::from_secs(1)),
+        engine: Engine::new(roots, Duration::from_secs(1), Pending::default()),
     }
 }
 

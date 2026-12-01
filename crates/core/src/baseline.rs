@@ -97,7 +97,7 @@ impl Baseline {
 
 /// `path` as a baseline line, or `None` when a name cannot be represented
 /// (only on Windows, for names that are not valid UTF-16).
-fn encode(path: &Path) -> Option<String> {
+pub(crate) fn encode(path: &Path) -> Option<String> {
     let mut out = String::new();
     for (index, part) in path.iter().enumerate() {
         if index > 0 {
@@ -137,7 +137,7 @@ fn encode_str(text: &str, out: &mut String) {
 }
 
 /// The path a baseline line stands for, or `None` when the line is invalid.
-fn decode(line: &str) -> Option<PathBuf> {
+pub(crate) fn decode(line: &str) -> Option<PathBuf> {
     line.split('/').map(decode_name).collect()
 }
 

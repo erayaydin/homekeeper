@@ -37,9 +37,17 @@ pub fn run(store: &Store) -> Result<u8, String> {
         eprintln!("warning: {error}");
     }
 
-    let mut engine = Engine::new(roots, config.settle);
+    let pending = store.load_pending().map_err(|error| error.to_string())?;
+    let mut engine = Engine::new(roots, config.settle, pending);
     let found = engine.scan_all();
     print(&engine, found);
+    save(store, &mut engine);
+    if !engine.pending().is_empty() {
+        eprintln!(
+            "{} pending from before; `homekeeper pending` lists them",
+            engine.pending().len()
+        );
+    }
     let watching = engine.roots().len() - failed.len();
     eprintln!(
         "watching {watching} {}",
@@ -59,6 +67,17 @@ pub fn run(store: &Store) -> Result<u8, String> {
         print(&engine, notices);
         let settled = engine.settle_due(Instant::now(), kind);
         print(&engine, settled);
+        save(store, &mut engine);
+    }
+}
+
+/// Saves the pending list when it changed. A failure is reported and retried
+/// on the next change.
+fn save(store: &Store, engine: &mut Engine) {
+    if engine.take_changed()
+        && let Err(error) = store.save_pending(engine.pending())
+    {
+        eprintln!("warning: {error}");
     }
 }
 

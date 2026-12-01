@@ -5,6 +5,7 @@
 //!   config.toml
 //! <state dir>/           written by Homekeeper, about this machine only
 //!   baseline/<root name>-<hash>.txt
+//!   pending.json
 //! ```
 
 use std::ffi::OsString;
@@ -15,6 +16,7 @@ use std::path::{Path, PathBuf};
 use crate::allow::Case;
 use crate::baseline::{Baseline, BaselineError};
 use crate::config::{Config, ConfigError};
+use crate::pending::{Pending, PendingError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -43,6 +45,12 @@ pub enum StoreError {
         path: PathBuf,
         #[source]
         source: BaselineError,
+    },
+    #[error("{}: {source}", path.display())]
+    Pending {
+        path: PathBuf,
+        #[source]
+        source: PendingError,
     },
 }
 
@@ -140,6 +148,28 @@ impl Store {
         Baseline::parse(&text, case)
             .map(Some)
             .map_err(|source| StoreError::Baseline { path, source })
+    }
+
+    pub fn pending_path(&self) -> PathBuf {
+        self.state_dir.join("pending.json")
+    }
+
+    /// Reads the pending list; empty when there is none yet.
+    pub fn load_pending(&self) -> Result<Pending, StoreError> {
+        let path = self.pending_path();
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Pending::default()),
+            Err(source) => return Err(StoreError::Read { path, source }),
+        };
+        Pending::parse(&text).map_err(|source| StoreError::Pending { path, source })
+    }
+
+    /// Saves the pending list, replacing the old one in one step.
+    pub fn save_pending(&self, pending: &Pending) -> Result<(), StoreError> {
+        let path = self.pending_path();
+        replace_file(&path, pending.to_json().as_bytes())
+            .map_err(|source| StoreError::Write { path, source })
     }
 
     /// Writes a new config, unless one exists. Returns whether it wrote one.

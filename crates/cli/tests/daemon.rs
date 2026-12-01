@@ -8,37 +8,61 @@ use std::time::Duration;
 
 use tempfile::TempDir;
 
+/// The folders a daemon runs with, kept across restarts.
+struct Folders {
+    root: TempDir,
+    config: TempDir,
+    state: TempDir,
+}
+
+impl Folders {
+    /// A fresh root holding `existing`, and a config with a short settle
+    /// delay.
+    fn new(existing: &[&str]) -> Self {
+        let folders = Self {
+            root: tempfile::tempdir().unwrap(),
+            config: tempfile::tempdir().unwrap(),
+            state: tempfile::tempdir().unwrap(),
+        };
+        for name in existing {
+            fs::write(folders.root.path().join(name), "").unwrap();
+        }
+        let text = format!(
+            "[global]\nsettle_ms = 300\n\n[[watch]]\npath = {:?}\n",
+            folders.root.path().to_str().unwrap()
+        );
+        fs::write(folders.config.path().join("config.toml"), text).unwrap();
+        folders
+    }
+
+    fn homekeeper(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_homekeeper"));
+        command
+            .arg("--config-dir")
+            .arg(self.config.path())
+            .arg("--state-dir")
+            .arg(self.state.path())
+            .args(args);
+        command
+    }
+
+    fn path(&self, name: &str) -> String {
+        format!("{}{MAIN_SEPARATOR}{name}", self.root.path().display())
+    }
+}
+
 /// A running `homekeeper daemon`, killed when dropped.
 struct Daemon {
     child: Child,
     stdout: mpsc::Receiver<String>,
     stderr: mpsc::Receiver<String>,
-    root: TempDir,
-    _config: TempDir,
-    _state: TempDir,
 }
 
 impl Daemon {
-    /// Starts the daemon on a fresh root holding `existing`, with a short
-    /// settle delay, and waits until it watches.
-    fn start(existing: &[&str]) -> Self {
-        let config = tempfile::tempdir().unwrap();
-        let state = tempfile::tempdir().unwrap();
-        let root = tempfile::tempdir().unwrap();
-        for name in existing {
-            fs::write(root.path().join(name), "").unwrap();
-        }
-        let text = format!(
-            "[global]\nsettle_ms = 300\n\n[[watch]]\npath = {:?}\n",
-            root.path().to_str().unwrap()
-        );
-        fs::write(config.path().join("config.toml"), text).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_homekeeper"))
-            .arg("--config-dir")
-            .arg(config.path())
-            .arg("--state-dir")
-            .arg(state.path())
-            .arg("daemon")
+    /// Starts the daemon on `folders` and waits until it watches.
+    fn start(folders: &Folders) -> Self {
+        let mut child = folders
+            .homekeeper(&["daemon"])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -47,9 +71,6 @@ impl Daemon {
             stdout: lines(child.stdout.take().unwrap()),
             stderr: lines(child.stderr.take().unwrap()),
             child,
-            root,
-            _config: config,
-            _state: state,
         };
         loop {
             let line = daemon
@@ -71,8 +92,8 @@ impl Daemon {
             .expect("no new entry printed")
     }
 
-    fn path(&self, name: &str) -> String {
-        format!("{}{MAIN_SEPARATOR}{name}", self.root.path().display())
+    fn stop(self) {
+        drop(self);
     }
 }
 
@@ -98,26 +119,75 @@ fn lines(stream: impl std::io::Read + Send + 'static) -> mpsc::Receiver<String> 
 
 #[test]
 fn prints_entries_found_at_start() {
-    let daemon = Daemon::start(&[".junk"]);
+    let folders = Folders::new(&[".junk"]);
+    let daemon = Daemon::start(&folders);
     // Printed before "watching", so already waiting in the channel.
-    assert_eq!(daemon.next_line(), daemon.path(".junk"));
+    assert_eq!(daemon.next_line(), folders.path(".junk"));
 }
 
 #[test]
 fn prints_entry_created_while_running() {
-    let daemon = Daemon::start(&[]);
-    fs::create_dir(daemon.root.path().join(".new-app")).unwrap();
+    let folders = Folders::new(&[]);
+    let daemon = Daemon::start(&folders);
+    fs::create_dir(folders.root.path().join(".new-app")).unwrap();
     assert_eq!(
         daemon.next_line(),
-        format!("{}{MAIN_SEPARATOR}", daemon.path(".new-app"))
+        format!("{}{MAIN_SEPARATOR}", folders.path(".new-app"))
     );
 }
 
 #[test]
 fn skips_entry_removed_before_settling() {
-    let daemon = Daemon::start(&[]);
-    fs::write(daemon.root.path().join(".swap"), "").unwrap();
-    fs::remove_file(daemon.root.path().join(".swap")).unwrap();
-    fs::write(daemon.root.path().join(".kept"), "").unwrap();
-    assert_eq!(daemon.next_line(), daemon.path(".kept"));
+    let folders = Folders::new(&[]);
+    let daemon = Daemon::start(&folders);
+    fs::write(folders.root.path().join(".swap"), "").unwrap();
+    fs::remove_file(folders.root.path().join(".swap")).unwrap();
+    fs::write(folders.root.path().join(".kept"), "").unwrap();
+    assert_eq!(daemon.next_line(), folders.path(".kept"));
+}
+
+#[test]
+fn restart_does_not_report_pending_items_again() {
+    let folders = Folders::new(&[".junk"]);
+    let daemon = Daemon::start(&folders);
+    assert_eq!(daemon.next_line(), folders.path(".junk"));
+    daemon.stop();
+    let daemon = Daemon::start(&folders);
+    fs::write(folders.root.path().join(".later"), "").unwrap();
+    assert_eq!(daemon.next_line(), folders.path(".later"));
+}
+
+#[test]
+fn removed_pending_item_is_reported_again_after_restart() {
+    let folders = Folders::new(&[".junk"]);
+    let daemon = Daemon::start(&folders);
+    assert_eq!(daemon.next_line(), folders.path(".junk"));
+    fs::remove_file(folders.root.path().join(".junk")).unwrap();
+    // Let the removal settle and be saved.
+    thread::sleep(Duration::from_millis(1000));
+    daemon.stop();
+    fs::write(folders.root.path().join(".junk"), "").unwrap();
+    let daemon = Daemon::start(&folders);
+    assert_eq!(daemon.next_line(), folders.path(".junk"));
+}
+
+#[test]
+fn pending_lists_reported_items() {
+    let folders = Folders::new(&[".junk"]);
+    let daemon = Daemon::start(&folders);
+    assert_eq!(daemon.next_line(), folders.path(".junk"));
+    let output = folders.homekeeper(&["pending"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!("{}\n", folders.path(".junk"))
+    );
+}
+
+#[test]
+fn pending_is_empty_before_any_daemon() {
+    let folders = Folders::new(&[".junk"]);
+    let output = folders.homekeeper(&["pending"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"");
 }

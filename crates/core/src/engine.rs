@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::pending::Pending;
 use crate::roots::{NewItem, Roots};
 use crate::scan::find_new;
 use crate::walk::ReadError;
@@ -15,7 +16,7 @@ use crate::watch::Signal;
 /// Something the engine has to tell.
 #[derive(Debug)]
 pub enum Notice {
-    /// A new entry, reported once until it is removed.
+    /// A new entry, reported once while it is pending.
     New(NewItem),
     /// A folder below a root that a scan could not read.
     Unreadable(ReadError),
@@ -31,21 +32,50 @@ pub struct Engine {
     /// Paths that changed, and when they will have settled.
     settling: HashMap<PathBuf, Instant>,
     /// Items already reported, so each is reported once.
-    reported: HashSet<NewItem>,
+    pending: Pending,
+    /// Whether `pending` changed since [`Engine::take_changed`].
+    changed: bool,
 }
 
 impl Engine {
-    pub fn new(roots: Roots, settle: Duration) -> Self {
+    /// An engine that does not report `pending`'s items again. Items of
+    /// roots that are no longer watched are dropped.
+    pub fn new(roots: Roots, settle: Duration, mut pending: Pending) -> Self {
+        let changed =
+            pending.retain(|root, _| roots.iter().any(|watched| watched.root.path == root));
         Self {
             roots,
             settle,
             settling: HashMap::new(),
-            reported: HashSet::new(),
+            pending,
+            changed,
         }
     }
 
     pub fn roots(&self) -> &Roots {
         &self.roots
+    }
+
+    pub fn pending(&self) -> &Pending {
+        &self.pending
+    }
+
+    /// Whether the pending list changed since the last call, so it needs
+    /// saving.
+    pub fn take_changed(&mut self) -> bool {
+        std::mem::take(&mut self.changed)
+    }
+
+    /// Adds `item` to the pending list. Returns whether it was not there.
+    fn mark(&mut self, item: &NewItem) -> bool {
+        let Some(root) = self.roots.get(item.root) else {
+            return false;
+        };
+        let added = self
+            .pending
+            .insert(&root.root.path, &item.path, item.is_dir);
+        self.changed |= added;
+        added
     }
 
     /// Scans every root, as at startup.
@@ -113,15 +143,16 @@ impl Engine {
             match kind(&path) {
                 Some(is_dir) => {
                     if let Some(item) = self.roots.classify(&path, is_dir)
-                        && self.reported.insert(item.clone())
+                        && self.mark(&item)
                     {
                         notices.push(Notice::New(item));
                     }
                 }
                 None => {
-                    if let Some((root, relative)) = self.roots.locate(&path) {
-                        self.reported
-                            .retain(|item| item.root != root || !item.path.starts_with(&relative));
+                    if let Some((index, relative)) = self.roots.locate(&path)
+                        && let Some(root) = self.roots.get(index)
+                    {
+                        self.changed |= self.pending.forget_under(&root.root.path, &relative);
                     }
                 }
             }
@@ -154,11 +185,15 @@ impl Engine {
                 is_dir: entry.is_dir,
             })
             .collect();
-        self.reported
-            .retain(|item| item.root != index || found.contains(item));
+        let root_path = root.root.path.clone();
+        let found_paths: HashSet<&Path> = found.iter().map(|item| item.path.as_path()).collect();
+        self.changed |= self
+            .pending
+            .retain(|root, path| root != root_path || found_paths.contains(path));
         let mut new: Vec<NewItem> = found
-            .into_iter()
-            .filter(|item| self.reported.insert(item.clone()))
+            .iter()
+            .filter(|item| self.mark(item))
+            .cloned()
             .collect();
         new.sort_by(|a, b| a.path.cmp(&b.path));
         new.into_iter()
@@ -199,7 +234,7 @@ mod tests {
             baseline: Baseline::new(Case::Sensitive),
             has_baseline: true,
         };
-        Engine::new(Roots::new(vec![root]), SETTLE)
+        Engine::new(Roots::new(vec![root]), SETTLE, Pending::default())
     }
 
     fn changed(engine: &mut Engine, name: &str, at: Instant) {
@@ -305,6 +340,42 @@ mod tests {
         );
         changed(&mut engine, ".app/cache", start + SETTLE);
         assert!(engine.settle_due(start + SETTLE * 2, folders).is_empty());
+    }
+
+    #[test]
+    fn pending_items_are_not_reported_again() {
+        let mut pending = Pending::default();
+        pending.insert(&absolute("home/me"), Path::new(".junk"), false);
+        let mut engine = Engine::new(engine().roots, SETTLE, pending);
+        assert!(!engine.take_changed());
+        let start = Instant::now();
+        changed(&mut engine, ".junk", start);
+        assert!(engine.settle_due(start + SETTLE, files).is_empty());
+        assert!(!engine.take_changed());
+    }
+
+    #[test]
+    fn reporting_and_forgetting_change_pending() {
+        let mut engine = engine();
+        let start = Instant::now();
+        changed(&mut engine, ".junk", start);
+        engine.settle_due(start + SETTLE, files);
+        assert!(engine.take_changed());
+        assert!(!engine.take_changed());
+        assert_eq!(engine.pending().len(), 1);
+        changed(&mut engine, ".junk", start + SETTLE);
+        engine.settle_due(start + SETTLE * 2, gone);
+        assert!(engine.take_changed());
+        assert!(engine.pending().is_empty());
+    }
+
+    #[test]
+    fn drops_pending_items_of_roots_no_longer_watched() {
+        let mut pending = Pending::default();
+        pending.insert(&absolute("elsewhere"), Path::new("x"), false);
+        let mut engine = Engine::new(engine().roots, SETTLE, pending);
+        assert!(engine.pending().is_empty());
+        assert!(engine.take_changed());
     }
 
     #[test]
