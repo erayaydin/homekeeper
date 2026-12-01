@@ -176,39 +176,64 @@ fn refresh(app: &AppHandle) {
 }
 
 /// Runs the daemon on its own thread until stopped. When another daemon
-/// holds the lock, the app attaches to it instead.
+/// holds the lock, the app attaches to it instead, and takes over once it
+/// exits.
 fn run(app: AppHandle) {
     std::thread::spawn(move || {
         let engine = app.state::<Engine>();
-        engine.set_mode(Mode::Starting);
-        engine.refresh(&app);
-        let daemon = Daemon::new();
-        *engine.control.lock().expect("control lock") = Some(daemon.control());
-        let result = daemon.run(
-            &engine.store,
-            &engine.home,
-            &|name| std::env::var_os(name),
-            &mut |event| {
-                record(&engine, &event);
-                match event {
-                    Event::Started { .. } => engine.set_mode(Mode::Running),
-                    Event::Notify(items) => notify(&app, &engine.home, &items),
-                    Event::Warning(message) => eprintln!("warning: {message}"),
-                    _ => {}
+        loop {
+            engine.set_mode(Mode::Starting);
+            engine.refresh(&app);
+            let daemon = Daemon::new();
+            *engine.control.lock().expect("control lock") = Some(daemon.control());
+            let result = daemon.run(
+                &engine.store,
+                &engine.home,
+                &|name| std::env::var_os(name),
+                &mut |event| {
+                    record(&engine, &event);
+                    match event {
+                        Event::Started { .. } => engine.set_mode(Mode::Running),
+                        Event::Notify(items) => notify(&app, &engine.home, &items),
+                        Event::Warning(message) => eprintln!("warning: {message}"),
+                        _ => {}
+                    }
+                    engine.refresh(&app);
+                },
+            );
+            engine.control.lock().expect("control lock").take();
+            match result {
+                Ok(()) => return,
+                Err(DaemonError::Store(StoreError::DaemonRunning { .. })) => {
+                    engine.set_mode(Mode::Attached);
+                    engine.refresh(&app);
+                    engine.activity.push(
+                        Kind::Info,
+                        format!("{}'s background service does the watching", crate::TITLE),
+                    );
+                    // Take over once that daemon exits, crashes included.
+                    if let Err(error) = engine.store.wait_until_no_daemon() {
+                        engine.set_mode(Mode::Failed(error.to_string()));
+                        engine.refresh(&app);
+                        return;
+                    }
+                    engine.activity.push(
+                        Kind::Info,
+                        "The background service stopped; watching here now",
+                    );
                 }
-                engine.refresh(&app);
-            },
-        );
-        engine.control.lock().expect("control lock").take();
-        match result {
-            Ok(()) => return,
-            Err(DaemonError::Store(StoreError::DaemonRunning { .. })) => {
-                engine.set_mode(Mode::Attached);
+                Err(DaemonError::Store(StoreError::NoConfig(_))) => {
+                    engine.set_mode(Mode::NotSetUp);
+                    engine.refresh(&app);
+                    return;
+                }
+                Err(error) => {
+                    engine.set_mode(Mode::Failed(error.to_string()));
+                    engine.refresh(&app);
+                    return;
+                }
             }
-            Err(DaemonError::Store(StoreError::NoConfig(_))) => engine.set_mode(Mode::NotSetUp),
-            Err(error) => engine.set_mode(Mode::Failed(error.to_string())),
         }
-        engine.refresh(&app);
     });
 }
 

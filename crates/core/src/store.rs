@@ -335,6 +335,20 @@ impl Store {
         }
     }
 
+    /// Waits until no daemon runs: returns at once when none does, otherwise
+    /// when it exits, crashes included. The OS wakes it; nothing is polled.
+    pub fn wait_until_no_daemon(&self) -> Result<(), StoreError> {
+        let path = self.state_dir.join("daemon.lock");
+        let file = match fs::File::open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(source) => return Err(StoreError::Lock { path, source }),
+        };
+        // A shared lock waits for the daemon's exclusive one to go.
+        file.lock_shared()
+            .map_err(|source| StoreError::Lock { path, source })
+    }
+
     /// Whether a daemon is running: `Some` with its PID when known. Only
     /// tests the daemon lock; neither keeps nor changes it.
     pub fn daemon_running(&self) -> Result<Option<Option<u32>>, StoreError> {
@@ -424,6 +438,23 @@ mod tests {
         }
         drop(lock);
         assert!(store.lock_daemon().is_ok());
+    }
+
+    #[test]
+    fn waiting_returns_when_the_daemon_exits() {
+        let state = tempfile::tempdir().unwrap();
+        let store = Store::new("config", state.path());
+        store.wait_until_no_daemon().unwrap();
+        let lock = store.lock_daemon().unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            drop(lock);
+        });
+        let start = std::time::Instant::now();
+        store.wait_until_no_daemon().unwrap();
+        assert!(start.elapsed() >= std::time::Duration::from_millis(250));
+        release.join().unwrap();
+        assert_eq!(store.daemon_running().unwrap(), None);
     }
 
     #[test]
