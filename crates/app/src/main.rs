@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod activity;
 mod commands;
 mod engine;
 mod status;
@@ -45,6 +46,11 @@ fn main() {
             commands::remove_folder,
             commands::set_folder_recursive,
             commands::retake_baseline,
+            commands::activity,
+            commands::settings,
+            commands::set_timing,
+            commands::pause,
+            commands::resume,
         ])
         .on_window_event(|window, event| {
             // Closing the window keeps the app running in the tray.
@@ -54,7 +60,7 @@ fn main() {
             }
         })
         .run(tauri::generate_context!())
-        .expect("Homekeeper could not start");
+        .unwrap_or_else(|error| panic!("{TITLE} could not start: {error}"));
 }
 
 /// Builds the tray icon and its menu. Returns the menu's status line.

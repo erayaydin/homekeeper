@@ -1,0 +1,147 @@
+<script lang="ts">
+  import { invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
+  import { onMount } from "svelte";
+  import { toast } from "svelte-sonner";
+
+  import { Button } from "$lib/components/ui/button/index.js";
+  import { Input } from "$lib/components/ui/input/index.js";
+  import { Label } from "$lib/components/ui/label/index.js";
+
+  type Settings = {
+    status: string;
+    settleMs: number;
+    batchMs: number;
+    paused: boolean;
+    pausedUntil: number | null;
+  };
+
+  const DEFAULT_SETTLE = 3;
+  const DEFAULT_BATCH = 2;
+
+  let settings: Settings | null = $state(null);
+  let busy = $state(false);
+  /** The timing fields, in seconds. */
+  let settle = $state("");
+  let batch = $state("");
+
+  async function load() {
+    try {
+      settings = await invoke<Settings>("settings");
+    } catch (failure) {
+      toast.error(String(failure));
+    }
+  }
+
+  async function act(command: string, args: Record<string, unknown>, done: string) {
+    busy = true;
+    try {
+      await invoke(command, args);
+      toast.success(done);
+      await load();
+    } catch (failure) {
+      toast.error(String(failure));
+    } finally {
+      busy = false;
+    }
+  }
+
+  /** Milliseconds for a seconds field; `null` for the default. */
+  function millis(field: string, fallback: number): number | null {
+    const seconds = Number(field.trim() || fallback);
+    if (!Number.isFinite(seconds) || seconds < 0) throw new Error(`${field} is not a number of seconds`);
+    return seconds === fallback ? null : Math.round(seconds * 1000);
+  }
+
+  function saveTiming() {
+    try {
+      act(
+        "set_timing",
+        { settleMs: millis(settle, DEFAULT_SETTLE), batchMs: millis(batch, DEFAULT_BATCH) },
+        "Saved the timing",
+      );
+    } catch (failure) {
+      toast.error(String(failure));
+    }
+  }
+
+  const until = (at: number) =>
+    new Date(at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+
+  onMount(() => {
+    load().then(() => {
+      if (settings) {
+        settle = String(settings.settleMs / 1000);
+        batch = String(settings.batchMs / 1000);
+      }
+    });
+    const stop = listen("state-changed", load);
+    return () => {
+      stop.then((unlisten) => unlisten());
+    };
+  });
+</script>
+
+<section class="space-y-6">
+  <header>
+    <h2 class="text-lg font-semibold">Settings</h2>
+    <p class="text-muted-foreground text-sm">{settings?.status ?? "Loading…"}</p>
+  </header>
+
+  <div class="space-y-3 rounded-lg border p-4">
+    <div>
+      <h3 class="font-medium">Alerts</h3>
+      <p class="text-muted-foreground text-sm">
+        {#if settings?.paused}
+          Paused {settings.pausedUntil ? `until ${until(settings.pausedUntil)}` : "until you resume"}.
+          New entries are still tracked and shown when the pause ends.
+        {:else}
+          On. Pause them while you install things or tidy up.
+        {/if}
+      </p>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      {#if settings?.paused}
+        <Button onclick={() => act("resume", {}, "Resumed alerts")} disabled={busy}>Resume</Button>
+      {:else}
+        <Button variant="outline" onclick={() => act("pause", { minutes: 30 }, "Paused for 30 minutes")} disabled={busy}>
+          Pause 30 minutes
+        </Button>
+        <Button variant="outline" onclick={() => act("pause", { minutes: 60 }, "Paused for an hour")} disabled={busy}>
+          Pause 1 hour
+        </Button>
+        <Button variant="outline" onclick={() => act("pause", { minutes: null }, "Paused until you resume")} disabled={busy}>
+          Pause until I resume
+        </Button>
+      {/if}
+    </div>
+  </div>
+
+  <form
+    class="space-y-3 rounded-lg border p-4"
+    onsubmit={(event) => {
+      event.preventDefault();
+      saveTiming();
+    }}
+  >
+    <div>
+      <h3 class="font-medium">Timing</h3>
+      <p class="text-muted-foreground text-sm">
+        Saved in the config. Leave a field empty for its default.
+      </p>
+    </div>
+    <div class="grid gap-3 sm:grid-cols-2">
+      <div class="space-y-1">
+        <Label for="settle">Settle delay, in seconds</Label>
+        <Input id="settle" bind:value={settle} inputmode="decimal" placeholder={String(DEFAULT_SETTLE)} />
+        <p class="text-muted-foreground text-xs">How long a new entry must exist before it counts, so files that appear and vanish at once are ignored.</p>
+      </div>
+      <div class="space-y-1">
+        <Label for="batch">Batch window, in seconds</Label>
+        <Input id="batch" bind:value={batch} inputmode="decimal" placeholder={String(DEFAULT_BATCH)} />
+        <p class="text-muted-foreground text-xs">New entries arriving within this window share one notification.</p>
+      </div>
+    </div>
+    <Button type="submit" variant="outline" disabled={busy}>Save</Button>
+  </form>
+</section>

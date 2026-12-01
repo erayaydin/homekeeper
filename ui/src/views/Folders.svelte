@@ -4,6 +4,7 @@
   import { onMount } from "svelte";
   import { toast } from "svelte-sonner";
 
+  import { TITLE } from "$lib/app.js";
   import ConfirmButton from "$lib/components/confirm-button.svelte";
   import { Badge } from "$lib/components/ui/badge/index.js";
   import { Button } from "$lib/components/ui/button/index.js";
@@ -111,7 +112,7 @@
               label="Remove"
               variant="ghost"
               title={`Stop watching ${folder.rootShown}?`}
-              description="The folder stays as it is; Homekeeper stops watching it and deletes its baseline."
+              description={`The folder stays as it is; ${TITLE} stops watching it and deletes its baseline.`}
               action="Stop watching"
               destructive
               disabled={busy}

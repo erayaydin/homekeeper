@@ -36,6 +36,8 @@ pub enum EditError {
     NotAList(String),
     #[error("`watch` in the config is not a list of [[watch]] tables")]
     NotWatchTables,
+    #[error("{0} is too large for the config")]
+    TooLarge(u64),
 }
 
 /// Adds `rules` to `scope` in the config, under the state lock. Returns, for
@@ -57,6 +59,46 @@ pub fn allow(
         store.write_config(&edited)?;
     }
     Ok(added)
+}
+
+/// Sets the `[global]` number `key`, such as `settle_ms`, under the state
+/// lock; `None` removes it, so its default applies.
+pub fn set_global_number(
+    store: &Store,
+    home: &Path,
+    var: impl Fn(&str) -> Option<OsString>,
+    key: &str,
+    number: Option<u64>,
+) -> Result<(), EditError> {
+    let _lock = store.lock_state()?;
+    let edited = set_global_number_text(&store.read_config()?, key, number)?;
+    Config::parse(&edited, home, &var)?;
+    store.write_config(&edited)?;
+    Ok(())
+}
+
+/// Sets the `[global]` number `key` in the config `text`; `None` removes it.
+pub fn set_global_number_text(
+    text: &str,
+    key: &str,
+    number: Option<u64>,
+) -> Result<String, EditError> {
+    let mut document: DocumentMut = text.parse()?;
+    let global = document
+        .entry("global")
+        .or_insert_with(|| Item::Table(Table::new()))
+        .as_table_mut()
+        .ok_or_else(|| EditError::NotAList("[global]".into()))?;
+    match number {
+        Some(number) => {
+            let number = i64::try_from(number).map_err(|_| EditError::TooLarge(number))?;
+            global.insert(key, value(number));
+        }
+        None => {
+            global.remove(key);
+        }
+    }
+    Ok(document.to_string())
 }
 
 /// Adds a `[[watch]]` table for `path`, written as in the config (see
@@ -446,6 +488,15 @@ allow = [\"nvim\"]
         let (text, _) =
             remove_rules_text(CONFIG, &scope, &["nvim".to_owned()], &home(), |_| None).unwrap();
         assert!(parse(&text).roots[1].allow.is_empty());
+    }
+
+    #[test]
+    fn sets_and_clears_global_number() {
+        let text = set_global_number_text(CONFIG, "settle_ms", Some(500)).unwrap();
+        assert_eq!(parse(&text).settle, std::time::Duration::from_millis(500));
+        assert!(text.contains("# Allowed everywhere."));
+        let text = set_global_number_text(&text, "settle_ms", None).unwrap();
+        assert!(!text.contains("settle_ms"), "{text}");
     }
 
     #[test]

@@ -8,14 +8,17 @@ use homekeeper_core::batch::tilde;
 use homekeeper_core::check::baseline_root;
 use homekeeper_core::config::{Config, watch_path_text};
 use homekeeper_core::edit::{
-    Scope, add_root, allow as allow_rules, remove_root, remove_rules, set_recursive,
+    Scope, add_root, allow as allow_rules, remove_root, remove_rules, set_global_number,
+    set_recursive,
 };
+use homekeeper_core::pause::Pause;
 use homekeeper_core::roots::Roots;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
+use crate::activity::{Activity, Kind};
 use crate::engine::Engine;
 
 /// A pending entry, as the UI shows it.
@@ -89,6 +92,12 @@ pub fn accept(engine: State<'_, Engine>, entries: Vec<EntryRef>) -> Result<(), S
     for error in problems.unreadable {
         eprintln!("warning: {error}");
     }
+    for entry in &entries {
+        engine.activity().push(
+            Kind::Action,
+            format!("Accepted {}", engine.shown(&entry.full_path())),
+        );
+    }
     engine.changed();
     Ok(())
 }
@@ -106,6 +115,12 @@ pub fn reveal(app: AppHandle, entry: EntryRef) -> Result<(), String> {
 pub fn trash(engine: State<'_, Engine>, entries: Vec<EntryRef>) -> Result<(), String> {
     trash::delete_all(entries.iter().map(EntryRef::full_path))
         .map_err(|error| error.to_string())?;
+    for entry in &entries {
+        engine.activity().push(
+            Kind::Action,
+            format!("Moved {} to the trash", engine.shown(&entry.full_path())),
+        );
+    }
     engine.changed();
     Ok(())
 }
@@ -119,6 +134,7 @@ pub fn allow(
     root: Option<String>,
     rule: String,
 ) -> Result<bool, String> {
+    let (rule_shown, root_shown) = (rule.clone(), root.clone());
     let added = allow_rules(
         engine.store(),
         engine.home(),
@@ -128,6 +144,13 @@ pub fn allow(
         &[rule],
     )
     .map_err(|error| error.to_string())?;
+    engine.activity().push(
+        Kind::Action,
+        format!(
+            "Allowed {rule_shown} {}",
+            place(&engine, root_shown.as_deref())
+        ),
+    );
     engine.changed();
     Ok(added.first().copied().unwrap_or(false))
 }
@@ -140,10 +163,26 @@ pub fn remove_rule(
     root: Option<String>,
     rule: String,
 ) -> Result<(), String> {
+    let (rule_shown, root_shown) = (rule.clone(), root.clone());
     remove_rules(engine.store(), engine.home(), var, &scope(root), &[rule])
         .map_err(|error| error.to_string())?;
+    engine.activity().push(
+        Kind::Action,
+        format!(
+            "Removed rule {rule_shown} {}",
+            place(&engine, root_shown.as_deref())
+        ),
+    );
     engine.changed();
     Ok(())
+}
+
+/// Where a rule applies, for the activity log.
+fn place(engine: &Engine, root: Option<&str>) -> String {
+    match root {
+        Some(root) => format!("in {}", engine.shown(Path::new(root))),
+        None => "everywhere".to_owned(),
+    }
 }
 
 fn scope(root: Option<String>) -> Scope {
@@ -262,6 +301,10 @@ pub async fn add_folder(app: AppHandle, recursive: bool) -> Result<bool, String>
     add_root(engine.store(), engine.home(), var, &text, recursive)
         .map_err(|error| error.to_string())?;
     take_baseline(&engine, &path)?;
+    engine.activity().push(
+        Kind::Action,
+        format!("Started watching {}", engine.shown(&path)),
+    );
     engine.changed();
     Ok(true)
 }
@@ -275,6 +318,10 @@ pub fn remove_folder(engine: State<'_, Engine>, root: String) -> Result<(), Stri
         .store()
         .remove_baseline(&root)
         .map_err(|error| error.to_string())?;
+    engine.activity().push(
+        Kind::Action,
+        format!("Stopped watching {}", engine.shown(&root)),
+    );
     engine.changed();
     Ok(())
 }
@@ -290,6 +337,14 @@ pub fn set_folder_recursive(
     set_recursive(engine.store(), engine.home(), var, &root, recursive)
         .map_err(|error| error.to_string())?;
     take_baseline(&engine, &root)?;
+    engine.activity().push(
+        Kind::Action,
+        format!(
+            "Made {} {}",
+            engine.shown(&root),
+            if recursive { "recursive" } else { "shallow" }
+        ),
+    );
     engine.changed();
     Ok(())
 }
@@ -298,6 +353,13 @@ pub fn set_folder_recursive(
 #[tauri::command]
 pub fn retake_baseline(engine: State<'_, Engine>, root: String) -> Result<(), String> {
     take_baseline(&engine, Path::new(&root))?;
+    engine.activity().push(
+        Kind::Action,
+        format!(
+            "Took the baseline of {} again",
+            engine.shown(Path::new(&root))
+        ),
+    );
     engine.changed();
     Ok(())
 }
@@ -331,4 +393,111 @@ fn load_config(engine: &Engine) -> Result<Config, String> {
 fn load_roots(engine: &Engine) -> Result<Roots, String> {
     Roots::load(&load_config(engine)?, engine.store(), Case::platform())
         .map_err(|error| error.to_string())
+}
+
+/// The activity log, and whether a `homekeeper daemon` runs the engine
+/// instead, so the log misses its events.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityView {
+    attached: bool,
+    entries: Vec<Activity>,
+}
+
+#[tauri::command]
+pub fn activity(engine: State<'_, Engine>) -> ActivityView {
+    ActivityView {
+        attached: engine.is_attached(),
+        entries: engine.activity().list(),
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    status: String,
+    settle_ms: u64,
+    batch_ms: u64,
+    /// Whether alerts are paused now.
+    paused: bool,
+    /// When a timed pause ends, in milliseconds since the Unix epoch.
+    paused_until: Option<u64>,
+}
+
+#[tauri::command]
+pub fn settings(engine: State<'_, Engine>) -> Result<Settings, String> {
+    let config = load_config(&engine)?;
+    let now = std::time::SystemTime::now();
+    let pause = engine
+        .store()
+        .load_pause()
+        .map_err(|error| error.to_string())?
+        .filter(|pause| pause.active(now));
+    let paused_until = match pause {
+        Some(Pause::Until(end)) => end
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map(|since| since.as_millis() as u64),
+        _ => None,
+    };
+    Ok(Settings {
+        status: engine.status_line(),
+        settle_ms: config.settle.as_millis() as u64,
+        batch_ms: config.batch.as_millis() as u64,
+        paused: pause.is_some(),
+        paused_until,
+    })
+}
+
+/// The longest settle delay or batch window, in milliseconds.
+const LONGEST: u64 = 60 * 60 * 1000;
+
+/// Sets `settle_ms` and `batch_ms`; `None` brings back a default.
+#[tauri::command]
+pub fn set_timing(
+    engine: State<'_, Engine>,
+    settle_ms: Option<u64>,
+    batch_ms: Option<u64>,
+) -> Result<(), String> {
+    for (key, value) in [("settle_ms", settle_ms), ("batch_ms", batch_ms)] {
+        if value.is_some_and(|value| value > LONGEST) {
+            return Err(format!("{key} can be at most an hour ({LONGEST})"));
+        }
+        set_global_number(engine.store(), engine.home(), var, key, value)
+            .map_err(|error| error.to_string())?;
+    }
+    engine.activity().push(Kind::Action, "Changed the timing");
+    engine.changed();
+    Ok(())
+}
+
+/// Pauses alerts for `minutes`, or until resumed without it.
+#[tauri::command]
+pub fn pause(engine: State<'_, Engine>, minutes: Option<u64>) -> Result<(), String> {
+    let duration = minutes.map(|minutes| std::time::Duration::from_secs(minutes * 60));
+    let pause = Pause::starting(std::time::SystemTime::now(), duration);
+    engine
+        .store()
+        .save_pause(&pause)
+        .map_err(|error| error.to_string())?;
+    let how = match minutes {
+        Some(minutes) => format!("for {minutes} minutes"),
+        None => "until resumed".to_owned(),
+    };
+    engine
+        .activity()
+        .push(Kind::Action, format!("Paused alerts {how}"));
+    engine.changed();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn resume(engine: State<'_, Engine>) -> Result<(), String> {
+    engine
+        .store()
+        .clear_pause()
+        .map_err(|error| error.to_string())?;
+    engine.activity().push(Kind::Action, "Resumed alerts");
+    engine.changed();
+    Ok(())
 }

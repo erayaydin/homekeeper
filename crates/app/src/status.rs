@@ -6,7 +6,8 @@ pub enum Mode {
     Starting,
     /// This app runs the engine.
     Running,
-    /// A `homekeeper daemon` runs it; the app only shows its state.
+    /// The background service (`homekeeper daemon`) runs it; the app only
+    /// shows its state.
     Attached,
     /// Nothing watches; the reason.
     Failed(String),
@@ -22,6 +23,15 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    pub fn starting() -> Self {
+        Self {
+            mode: Mode::Starting,
+            folders: 0,
+            pending: 0,
+            paused: false,
+        }
+    }
+
     pub fn line(&self) -> String {
         let activity = match &self.mode {
             Mode::Starting => return "Starting…".to_owned(),
@@ -42,9 +52,9 @@ impl Snapshot {
             n => format!("{n} pending"),
         };
         let by = if self.mode == Mode::Attached {
-            " (by homekeeper daemon)"
+            format!(" (by {}'s background service)", crate::TITLE)
         } else {
-            ""
+            String::new()
         };
         format!("{activity} · {pending}{by}")
     }
@@ -87,7 +97,7 @@ mod tests {
     fn attached() {
         assert_eq!(
             snapshot(Mode::Attached, 0, false).line(),
-            "Watching 3 folders · nothing pending (by homekeeper daemon)"
+            "Watching 3 folders · nothing pending (by Homekeeper's background service)"
         );
     }
 
