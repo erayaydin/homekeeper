@@ -3,3 +3,4 @@
 pub mod allow;
 pub mod config;
 pub mod expand;
+pub mod walk;

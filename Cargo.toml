@@ -12,5 +12,6 @@ publish = false
 clap = { version = "4", features = ["derive"] }
 ignore = "0.4"
 serde = { version = "1", features = ["derive"] }
+tempfile = "3"
 thiserror = "2"
 toml = "1"
