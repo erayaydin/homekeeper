@@ -22,11 +22,12 @@ test:
 fmt:
     cargo fmt --all
 
-# Check formatting, code and workflow lints
+# Check formatting, code, workflow and script lints
 lint:
     cargo fmt --all --check
     cargo clippy --all-targets -- --deny warnings
     actionlint
+    shellcheck scripts/*.sh
 
 # Install the tooling
 install:
