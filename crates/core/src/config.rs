@@ -133,6 +133,16 @@ pub fn default_roots() -> &'static [&'static str] {
     }
 }
 
+/// The default roots whose folders exist on this machine, as written in the
+/// config.
+pub fn existing_default_roots(home: &Path, var: impl Fn(&str) -> Option<OsString>) -> Vec<String> {
+    default_roots()
+        .iter()
+        .filter(|root| expand(root, home, &var).is_ok_and(|path| path.is_dir()))
+        .map(|root| (*root).to_owned())
+        .collect()
+}
+
 /// The global allow rules `init` writes: files the OS itself creates.
 pub fn default_allow() -> &'static [&'static str] {
     if cfg!(target_os = "macos") {

@@ -30,6 +30,9 @@ fn main() {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let status = tray(app.handle())?;
             Engine::start(app.handle(), status);
+            if app.state::<Engine>().needs_setup() {
+                show_window(app.handle());
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -51,6 +54,9 @@ fn main() {
             commands::set_timing,
             commands::pause,
             commands::resume,
+            commands::setup_state,
+            commands::pick_folder,
+            commands::set_up,
         ])
         .on_window_event(|window, event| {
             // Closing the window keeps the app running in the tray.

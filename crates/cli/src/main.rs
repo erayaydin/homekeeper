@@ -11,10 +11,9 @@ use homekeeper_core::accept::{Target, accept};
 use homekeeper_core::allow::Case;
 use homekeeper_core::check::{baseline_root, check_root};
 use homekeeper_core::config::{
-    Config, Root, default_allow, default_roots, template, watch_path_text,
+    Config, Root, default_allow, existing_default_roots, template, watch_path_text,
 };
 use homekeeper_core::edit::{Scope, allow};
-use homekeeper_core::expand::expand;
 use homekeeper_core::pause::{Pause, format_duration, parse_duration};
 use homekeeper_core::pending::PendingItem;
 use homekeeper_core::roots::Roots;
@@ -231,7 +230,7 @@ fn load_config(store: &Store, home: &Path) -> Result<Config, String> {
 fn init(store: &Store, watch: &[PathBuf]) -> Result<u8, String> {
     let home = home()?;
     let roots = if watch.is_empty() {
-        existing_default_roots(&home)
+        existing_default_roots(&home, |name| std::env::var_os(name))
     } else {
         watch
             .iter()
@@ -280,17 +279,6 @@ fn init(store: &Store, watch: &[PathBuf]) -> Result<u8, String> {
     }
     eprintln!("run `homekeeper check` to list new entries");
     Ok(if failed { FAILED } else { 0 })
-}
-
-/// The default roots whose folders exist, as written in the config.
-fn existing_default_roots(home: &Path) -> Vec<String> {
-    default_roots()
-        .iter()
-        .filter(|root| {
-            expand(root, home, |name| std::env::var_os(name)).is_ok_and(|path| path.is_dir())
-        })
-        .map(|root| (*root).to_owned())
-        .collect()
 }
 
 fn baseline(store: &Store, paths: &[PathBuf]) -> Result<u8, String> {

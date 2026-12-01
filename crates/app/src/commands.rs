@@ -6,7 +6,9 @@ use homekeeper_core::accept::{Target, accept as accept_targets};
 use homekeeper_core::allow::Case;
 use homekeeper_core::batch::tilde;
 use homekeeper_core::check::baseline_root;
-use homekeeper_core::config::{Config, watch_path_text};
+use homekeeper_core::config::{
+    Config, default_allow, existing_default_roots, template, watch_path_text,
+};
 use homekeeper_core::edit::{
     Scope, add_root, allow as allow_rules, remove_root, remove_rules, set_global_number,
     set_recursive,
@@ -498,6 +500,94 @@ pub fn resume(engine: State<'_, Engine>) -> Result<(), String> {
         .clear_pause()
         .map_err(|error| error.to_string())?;
     engine.activity().push(Kind::Action, "Resumed alerts");
+    engine.changed();
+    Ok(())
+}
+
+/// A folder the first-run setup offers.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Suggestion {
+    /// As written in the config, e.g. `~/.config`.
+    path: String,
+    shown: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupState {
+    needed: bool,
+    suggestions: Vec<Suggestion>,
+}
+
+/// Whether the first-run setup is needed, and the default folders that
+/// exist on this machine.
+#[tauri::command]
+pub fn setup_state(engine: State<'_, Engine>) -> SetupState {
+    let suggestions = existing_default_roots(engine.home(), var)
+        .into_iter()
+        .map(|path| {
+            let shown = homekeeper_core::expand::expand(&path, engine.home(), var)
+                .map(|expanded| engine.shown(&expanded))
+                .unwrap_or_else(|_| path.clone());
+            Suggestion { path, shown }
+        })
+        .collect();
+    SetupState {
+        needed: engine.needs_setup(),
+        suggestions,
+    }
+}
+
+/// Asks for a folder, for the first-run setup. Async, so the dialog does not
+/// block the main thread.
+#[tauri::command]
+pub async fn pick_folder(app: AppHandle) -> Result<Option<Suggestion>, String> {
+    let Some(picked) = app
+        .dialog()
+        .file()
+        .set_title("Watch a folder")
+        .blocking_pick_folder()
+    else {
+        return Ok(None);
+    };
+    let path: PathBuf = picked
+        .into_path()
+        .map_err(|error| error.to_string())?
+        .components()
+        .collect();
+    let engine = app.state::<Engine>();
+    let written = watch_path_text(&path, engine.home())
+        .ok_or_else(|| format!("{} is not valid Unicode", path.display()))?;
+    Ok(Some(Suggestion {
+        path: written,
+        shown: engine.shown(&path),
+    }))
+}
+
+/// Writes the first config, watching `paths` (as written in the config),
+/// and takes their baselines: what is in them now is accepted.
+#[tauri::command]
+pub fn set_up(engine: State<'_, Engine>, paths: Vec<String>) -> Result<(), String> {
+    if paths.is_empty() {
+        return Err("Pick at least one folder".into());
+    }
+    let created = engine
+        .store()
+        .create_config(&template(&paths, default_allow()))
+        .map_err(|error| error.to_string())?;
+    if !created {
+        return Err(format!("{} is set up already", crate::TITLE));
+    }
+    let config = load_config(&engine)?;
+    for root in &config.roots {
+        take_baseline(&engine, &root.path)?;
+    }
+    let count = config.roots.len();
+    let folders = if count == 1 { "folder" } else { "folders" };
+    engine
+        .activity()
+        .push(Kind::Action, format!("Set up {count} {folders}"));
     engine.changed();
     Ok(())
 }

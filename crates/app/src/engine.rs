@@ -85,6 +85,11 @@ impl Engine {
         self.status.lock().expect("status lock").clone()
     }
 
+    /// Whether there is no config yet, so the window should set one up.
+    pub fn needs_setup(&self) -> bool {
+        !self.store.config_path().exists()
+    }
+
     pub fn is_attached(&self) -> bool {
         self.mode() == Mode::Attached
     }
@@ -200,6 +205,7 @@ fn run(app: AppHandle) {
             Err(DaemonError::Store(StoreError::DaemonRunning { .. })) => {
                 engine.set_mode(Mode::Attached);
             }
+            Err(DaemonError::Store(StoreError::NoConfig(_))) => engine.set_mode(Mode::NotSetUp),
             Err(error) => engine.set_mode(Mode::Failed(error.to_string())),
         }
         engine.refresh(&app);
@@ -242,9 +248,9 @@ fn notify(app: &AppHandle, home: &Path, items: &[PendingItem]) {
 }
 
 /// Watches the config and state folders, so the status line follows the
-/// config, the pending list and the pause, whoever changes them. A failed
-/// engine starts again when the config changes, e.g. after
-/// `homekeeper init`.
+/// config, the pending list and the pause, whoever changes them. An engine
+/// that is not set up or failed starts again when the config changes, e.g.
+/// after the first-run setup.
 fn watch_files(app: &AppHandle, store: &Store) -> Option<FolderWatcher> {
     let _ = fs::create_dir_all(store.config_dir());
     let _ = fs::create_dir_all(store.state_dir());
@@ -266,7 +272,7 @@ fn watch_files(app: &AppHandle, store: &Store) -> Option<FolderWatcher> {
         let Some(engine) = app.try_state::<Engine>() else {
             return;
         };
-        if name == config_file && matches!(engine.mode(), Mode::Failed(_)) {
+        if name == config_file && matches!(engine.mode(), Mode::NotSetUp | Mode::Failed(_)) {
             run(app.clone());
         } else {
             engine.refresh(&app);

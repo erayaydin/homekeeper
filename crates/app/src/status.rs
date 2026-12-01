@@ -9,6 +9,8 @@ pub enum Mode {
     /// The background service (`homekeeper daemon`) runs it; the app only
     /// shows its state.
     Attached,
+    /// No config yet: the window's first-run setup makes one.
+    NotSetUp,
     /// Nothing watches; the reason.
     Failed(String),
 }
@@ -35,6 +37,7 @@ impl Snapshot {
     pub fn line(&self) -> String {
         let activity = match &self.mode {
             Mode::Starting => return "Starting…".to_owned(),
+            Mode::NotSetUp => return format!("Not set up yet: open {}", crate::TITLE),
             Mode::Failed(reason) => return format!("Not watching: {reason}"),
             Mode::Running | Mode::Attached if self.paused => "Alerts paused".to_owned(),
             Mode::Running | Mode::Attached => format!(
@@ -108,5 +111,9 @@ mod tests {
             "Not watching: no config"
         );
         assert_eq!(snapshot(Mode::Starting, 0, false).line(), "Starting…");
+        assert_eq!(
+            snapshot(Mode::NotSetUp, 0, false).line(),
+            "Not set up yet: open Homekeeper"
+        );
     }
 }
