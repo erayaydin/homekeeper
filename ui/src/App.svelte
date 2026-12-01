@@ -20,6 +20,12 @@
   let loaded = $state(false);
   let busy = $state(false);
   let error = $state("");
+  let confirming = $state("");
+  let allowing = $state("");
+  let rule = $state("");
+
+  const key = (entry: Entry) => `${entry.root}\u0000${entry.path}`;
+  const ref = ({ root, path }: Entry) => ({ root, path });
 
   const groups: Group[] = $derived.by(() => {
     const byRoot = new Map<string, Group>();
@@ -44,18 +50,42 @@
     loaded = true;
   }
 
-  async function accept(chosen: Entry[]) {
+  async function act(command: string, args: Record<string, unknown>) {
     busy = true;
     try {
-      await invoke("accept", {
-        entries: chosen.map(({ root, path }) => ({ root, path })),
-      });
+      await invoke(command, args);
       await load();
     } catch (failure) {
       error = String(failure);
     } finally {
       busy = false;
     }
+  }
+
+  const accept = (chosen: Entry[]) => act("accept", { entries: chosen.map(ref) });
+
+  function trash(entry: Entry) {
+    if (confirming !== key(entry)) {
+      confirming = key(entry);
+      setTimeout(() => {
+        if (confirming === key(entry)) confirming = "";
+      }, 3000);
+      return;
+    }
+    confirming = "";
+    act("trash", { entries: [ref(entry)] });
+  }
+
+  function startAllow(entry: Entry) {
+    allowing = key(entry);
+    rule = `/${entry.path}`;
+  }
+
+  async function allow(entry: Entry) {
+    const text = rule.trim();
+    if (!text) return;
+    allowing = "";
+    await act("allow", { root: entry.root, rule: text });
   }
 
   onMount(() => {
@@ -88,10 +118,37 @@
     <section>
       <h2>{group.rootShown}</h2>
       <ul>
-        {#each group.entries as entry (entry.path)}
+        {#each group.entries as entry (key(entry))}
           <li>
             <span class="name">{entry.path}{entry.isDir ? "/" : ""}</span>
-            <button onclick={() => accept([entry])} disabled={busy}>Accept</button>
+            {#if allowing === key(entry)}
+              <form
+                class="rule"
+                onsubmit={(event) => {
+                  event.preventDefault();
+                  allow(entry);
+                }}
+              >
+                <!-- svelte-ignore a11y_autofocus -->
+                <input bind:value={rule} aria-label="Allow rule" autofocus />
+                <button type="submit" disabled={busy}>Allow</button>
+                <button type="button" class="quiet" onclick={() => (allowing = "")}>Cancel</button>
+                <small>A .gitignore-style rule for {group.rootShown}, on every machine.</small>
+              </form>
+            {:else}
+              <span class="actions">
+                <button class="quiet" onclick={() => startAllow(entry)} disabled={busy}>Allow...</button>
+                <button class="quiet" onclick={() => act("reveal", { entry: ref(entry) })}>Reveal</button>
+                <button
+                  class="quiet danger"
+                  onclick={() => trash(entry)}
+                  disabled={busy}
+                >
+                  {confirming === key(entry) ? "Sure?" : "Trash"}
+                </button>
+                <button onclick={() => accept([entry])} disabled={busy}>Accept</button>
+              </span>
+            {/if}
           </li>
         {/each}
       </ul>
@@ -194,6 +251,40 @@
     padding: 0.25rem 0.75rem;
     font: inherit;
     cursor: pointer;
+  }
+
+  .actions,
+  .rule {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.5rem;
+  }
+
+  .rule small {
+    flex-basis: 100%;
+    text-align: right;
+    color: var(--muted);
+  }
+
+  input {
+    font: inherit;
+    font-family: ui-monospace, monospace;
+    padding: 0.25rem 0.5rem;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+  }
+
+  button.quiet {
+    border-color: var(--line);
+    color: var(--muted);
+  }
+
+  button.danger {
+    color: var(--error);
   }
 
   button:disabled {

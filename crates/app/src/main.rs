@@ -22,6 +22,7 @@ fn main() {
             show_window(app);
         }))
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -31,7 +32,10 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::pending,
-            commands::accept
+            commands::accept,
+            commands::reveal,
+            commands::trash,
+            commands::allow,
         ])
         .on_window_event(|window, event| {
             // Closing the window keeps the app running in the tray.

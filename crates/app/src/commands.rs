@@ -5,9 +5,11 @@ use std::path::{Path, PathBuf};
 use homekeeper_core::accept::{Target, accept as accept_targets};
 use homekeeper_core::allow::Case;
 use homekeeper_core::batch::tilde;
+use homekeeper_core::edit::{Scope, allow as allow_rules};
 use homekeeper_core::roots::Roots;
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{AppHandle, State};
+use tauri_plugin_opener::OpenerExt;
 
 use crate::engine::Engine;
 
@@ -24,11 +26,17 @@ pub struct PendingEntry {
     is_dir: bool,
 }
 
-/// An entry to accept: [`PendingEntry::root`] and [`PendingEntry::path`].
+/// An entry the UI acts on: [`PendingEntry::root`] and [`PendingEntry::path`].
 #[derive(Deserialize)]
 pub struct EntryRef {
     root: String,
     path: String,
+}
+
+impl EntryRef {
+    fn full_path(&self) -> PathBuf {
+        Path::new(&self.root).join(self.path.split('/').collect::<PathBuf>())
+    }
 }
 
 #[tauri::command]
@@ -41,6 +49,7 @@ pub fn pending(engine: State<'_, Engine>) -> Result<Vec<PendingEntry>, String> {
     Ok(roots
         .still_pending(&pending)
         .into_iter()
+        .filter(|item| std::fs::symlink_metadata(item.root.join(&item.path)).is_ok())
         .map(|item| PendingEntry {
             root: item.root.to_string_lossy().into_owned(),
             root_shown: tilde(&item.root, Some(engine.home())),
@@ -77,6 +86,40 @@ pub fn accept(engine: State<'_, Engine>, entries: Vec<EntryRef>) -> Result<(), S
     }
     engine.changed();
     Ok(())
+}
+
+/// Shows the entry in the file manager.
+#[tauri::command]
+pub fn reveal(app: AppHandle, entry: EntryRef) -> Result<(), String> {
+    app.opener()
+        .reveal_item_in_dir(entry.full_path())
+        .map_err(|error| error.to_string())
+}
+
+/// Moves the entries to the system trash.
+#[tauri::command]
+pub fn trash(engine: State<'_, Engine>, entries: Vec<EntryRef>) -> Result<(), String> {
+    trash::delete_all(entries.iter().map(EntryRef::full_path))
+        .map_err(|error| error.to_string())?;
+    engine.changed();
+    Ok(())
+}
+
+/// Adds `rule` to the allow rules of the watched folder `root` in the
+/// config. Returns whether it was added, not there already.
+#[tauri::command]
+pub fn allow(engine: State<'_, Engine>, root: String, rule: String) -> Result<bool, String> {
+    let added = allow_rules(
+        engine.store(),
+        engine.home(),
+        |name| std::env::var_os(name),
+        Case::platform(),
+        &Scope::Root(PathBuf::from(root)),
+        &[rule],
+    )
+    .map_err(|error| error.to_string())?;
+    engine.changed();
+    Ok(added.first().copied().unwrap_or(false))
 }
 
 fn load_roots(engine: &Engine) -> Result<Roots, String> {
