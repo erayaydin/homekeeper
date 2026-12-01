@@ -5,6 +5,7 @@ pub mod baseline;
 pub mod check;
 pub mod config;
 pub mod expand;
+pub mod roots;
 pub mod scan;
 pub mod store;
 pub mod walk;
