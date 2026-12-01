@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod activity;
+mod autostart;
 mod commands;
 mod engine;
 mod status;
@@ -18,7 +19,14 @@ const TITLE: &str = "Homekeeper";
 const MAIN_WINDOW: &str = "main";
 
 fn main() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(not(target_os = "linux"))]
+    let builder = builder.plugin(
+        tauri_plugin_autostart::Builder::new()
+            .app_name(TITLE)
+            .build(),
+    );
+    builder
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_window(app);
         }))
@@ -57,6 +65,8 @@ fn main() {
             commands::setup_state,
             commands::pick_folder,
             commands::set_up,
+            commands::autostart,
+            commands::set_autostart,
         ])
         .on_window_event(|window, event| {
             // Closing the window keeps the app running in the tray.

@@ -8,6 +8,8 @@
   import { Button } from "$lib/components/ui/button/index.js";
   import { Input } from "$lib/components/ui/input/index.js";
   import { Label } from "$lib/components/ui/label/index.js";
+  import { Switch } from "$lib/components/ui/switch/index.js";
+  import { TITLE } from "$lib/app.js";
   import { THEMES } from "$lib/themes.js";
 
   const MODES = [
@@ -28,6 +30,7 @@
   const DEFAULT_BATCH = 2;
 
   let settings: Settings | null = $state(null);
+  let autostart: { enabled: boolean; devBuild: boolean; linux: boolean } | null = $state(null);
   let busy = $state(false);
   /** The timing fields, in seconds. */
   let settle = $state("");
@@ -35,6 +38,7 @@
 
   async function load() {
     try {
+      autostart = await invoke("autostart");
       settings = await invoke<Settings>("settings");
     } catch (failure) {
       toast.error(String(failure));
@@ -135,6 +139,36 @@
           {option.name}
         </Button>
       {/each}
+    </div>
+  </div>
+
+  <div class="space-y-3 rounded-lg border p-4">
+    <div class="flex items-start justify-between gap-4">
+      <div>
+        <Label for="autostart" class="font-medium">Start at login</Label>
+        <p class="text-muted-foreground text-sm">
+          Open {TITLE} in the tray when you log in, so it keeps watching.
+          {#if autostart?.linux}
+            Some desktops and window managers need an extra step to run login apps.
+          {/if}
+        </p>
+        {#if autostart?.devBuild}
+          <p class="text-destructive text-xs">
+            This is a development build: turning this on starts this build, not an installed app.
+          </p>
+        {/if}
+      </div>
+      <Switch
+        id="autostart"
+        checked={autostart?.enabled ?? false}
+        disabled={busy || autostart === null}
+        onCheckedChange={(enabled) =>
+          act(
+            "set_autostart",
+            { enabled },
+            enabled ? "Starts at login" : "No longer starts at login",
+          )}
+      />
     </div>
   </div>
 

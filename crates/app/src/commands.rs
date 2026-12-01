@@ -591,3 +591,41 @@ pub fn set_up(engine: State<'_, Engine>, paths: Vec<String>) -> Result<(), Strin
     engine.changed();
     Ok(())
 }
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Autostart {
+    enabled: bool,
+    /// A development build registers itself, not the installed app.
+    dev_build: bool,
+    /// On Linux, some desktops and window managers run no login apps by
+    /// themselves.
+    linux: bool,
+}
+
+#[tauri::command]
+pub fn autostart(app: AppHandle) -> Result<Autostart, String> {
+    Ok(Autostart {
+        enabled: crate::autostart::is_enabled(&app)?,
+        dev_build: cfg!(debug_assertions),
+        linux: cfg!(target_os = "linux"),
+    })
+}
+
+/// Starts the app at login, or stops doing so.
+#[tauri::command]
+pub fn set_autostart(
+    app: AppHandle,
+    engine: State<'_, Engine>,
+    enabled: bool,
+) -> Result<(), String> {
+    crate::autostart::set_enabled(&app, enabled)?;
+    let text = if enabled {
+        "Turned on start at login"
+    } else {
+        "Turned off start at login"
+    };
+    engine.activity().push(Kind::Action, text);
+    engine.changed();
+    Ok(())
+}
