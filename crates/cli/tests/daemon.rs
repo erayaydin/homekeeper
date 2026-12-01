@@ -62,7 +62,7 @@ impl Daemon {
     /// Starts the daemon on `folders` and waits until it watches.
     fn start(folders: &Folders) -> Self {
         let mut child = folders
-            .homekeeper(&["daemon"])
+            .homekeeper(&["daemon", "--no-notifications"])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -216,7 +216,10 @@ fn pending_is_empty_before_any_daemon() {
 fn second_daemon_refuses_to_start() {
     let folders = Folders::new(&[]);
     let _daemon = Daemon::start(&folders);
-    let output = folders.homekeeper(&["daemon"]).output().unwrap();
+    let output = folders
+        .homekeeper(&["daemon", "--no-notifications"])
+        .output()
+        .unwrap();
     assert_eq!(output.status.code(), Some(2));
     assert!(
         String::from_utf8(output.stderr)

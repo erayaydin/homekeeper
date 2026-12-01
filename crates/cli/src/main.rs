@@ -1,3 +1,4 @@
+mod alert;
 mod daemon;
 mod watch;
 
@@ -56,12 +57,17 @@ enum Command {
         watch: Vec<PathBuf>,
     },
 
-    /// Watch the folders and print each new entry as it appears.
+    /// Watch the folders and report each new entry as it appears.
     ///
     /// Scans every folder once at start, then prints new entries in the same
-    /// format as `check`, after they have existed for `settle_ms`. Runs until
-    /// stopped.
-    Daemon,
+    /// format as `check`, after they have existed for `settle_ms`, and shows
+    /// desktop notifications, gathering entries that arrive within `batch_ms`.
+    /// Runs until stopped.
+    Daemon {
+        /// Only print new entries; show no desktop notifications
+        #[arg(long)]
+        no_notifications: bool,
+    },
 
     /// List new entries that were reported and not yet decided on.
     Pending,
@@ -160,7 +166,7 @@ fn run(cli: Cli) -> Result<u8, String> {
     };
     match cli.command {
         Command::Check => check(&store),
-        Command::Daemon => daemon::run(&store),
+        Command::Daemon { no_notifications } => daemon::run(&store, !no_notifications),
         Command::Pending => pending(&store),
         Command::Accept { paths, pending } => accept_entries(&store, &paths, pending),
         Command::Allow { rules, root, .. } => allow_rules(&store, &rules, root.as_deref()),

@@ -36,10 +36,15 @@ pub struct Config {
     /// How long a new entry must exist before it is reported, so files that
     /// programs create and delete right away are not.
     pub settle: Duration,
+    /// How long the daemon gathers new entries into one notification.
+    pub batch: Duration,
 }
 
 /// The default of `settle_ms`.
 pub const DEFAULT_SETTLE: Duration = Duration::from_secs(3);
+
+/// The default of `batch_ms`.
+pub const DEFAULT_BATCH: Duration = Duration::from_secs(2);
 
 /// A watched folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,6 +95,10 @@ impl Config {
                 .global
                 .settle_ms
                 .map_or(DEFAULT_SETTLE, Duration::from_millis),
+            batch: raw
+                .global
+                .batch_ms
+                .map_or(DEFAULT_BATCH, Duration::from_millis),
         })
     }
 }
@@ -160,6 +169,8 @@ pub fn template(roots: &[String], allow: &[&str]) -> String {
 [global]
 # How long a new entry must exist before it is reported, in milliseconds.
 # settle_ms = 3000
+# How long new entries are gathered into one notification, in milliseconds.
+# batch_ms = 2000
 
 # Allowed in every watched folder.
 ",
@@ -186,6 +197,7 @@ struct RawGlobal {
     #[serde(default)]
     allow: Vec<String>,
     settle_ms: Option<u64>,
+    batch_ms: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -220,6 +232,7 @@ mod tests {
         assert!(config.allow.is_empty());
         assert!(config.roots.is_empty());
         assert_eq!(config.settle, DEFAULT_SETTLE);
+        assert_eq!(config.batch, DEFAULT_BATCH);
     }
 
     #[test]
@@ -273,9 +286,10 @@ mod tests {
     }
 
     #[test]
-    fn reads_settle_delay() {
-        let config = parse("[global]\nsettle_ms = 250\n").unwrap();
+    fn reads_settle_delay_and_batch_window() {
+        let config = parse("[global]\nsettle_ms = 250\nbatch_ms = 500\n").unwrap();
         assert_eq!(config.settle, Duration::from_millis(250));
+        assert_eq!(config.batch, Duration::from_millis(500));
     }
 
     #[test]

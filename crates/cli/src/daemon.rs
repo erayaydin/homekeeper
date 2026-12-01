@@ -15,6 +15,7 @@ use homekeeper_core::roots::Roots;
 use homekeeper_core::store::Store;
 use homekeeper_core::watch::{FolderWatcher, Signal, Watcher};
 
+use crate::alert::Alerts;
 use crate::{home, load_config, show};
 
 /// How long to wait after the config or a baseline changed before reloading,
@@ -30,7 +31,7 @@ enum Message {
     PauseChanged,
 }
 
-pub fn run(store: &Store) -> Result<u8, String> {
+pub fn run(store: &Store, notifications: bool) -> Result<u8, String> {
     let _lock = store.lock_daemon().map_err(|error| error.to_string())?;
     let (config, roots) = load(store)?;
     if roots.is_empty() {
@@ -44,7 +45,8 @@ pub fn run(store: &Store) -> Result<u8, String> {
 
     let pending = store.load_pending().map_err(|error| error.to_string())?;
     let mut engine = Engine::new(roots, config.settle, pending);
-    let mut output = Output::new(load_pause(store));
+    let alerts = Alerts::new(notifications, config.batch, home().ok());
+    let mut output = Output::new(load_pause(store), alerts);
     if let Some(pause) = output.paused() {
         eprintln!("alerts are paused {pause}");
     }
@@ -61,10 +63,15 @@ pub fn run(store: &Store) -> Result<u8, String> {
 
     let mut reload_at: Option<Instant> = None;
     loop {
-        let due = [engine.next_due(), reload_at, output.pause_ends()]
-            .into_iter()
-            .flatten()
-            .min();
+        let due = [
+            engine.next_due(),
+            reload_at,
+            output.pause_ends(),
+            output.alerts.due(),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         let received = match due {
             Some(due) => messages.recv_timeout(due.saturating_duration_since(Instant::now())),
             None => messages.recv().map_err(|_| RecvTimeoutError::Disconnected),
@@ -95,6 +102,7 @@ pub fn run(store: &Store) -> Result<u8, String> {
                         Err(error) => eprintln!("warning: {error}"),
                     }
                     let notices = engine.replace_roots(roots, config.settle);
+                    output.alerts.set_batch(config.batch);
                     output.report(&engine, notices);
                     save(store, &mut engine);
                     eprintln!("reloaded; {}", watching(&engine, watcher.1));
@@ -105,6 +113,7 @@ pub fn run(store: &Store) -> Result<u8, String> {
         let settled = engine.settle_due(Instant::now(), kind);
         output.report(&engine, settled);
         output.catch_up(&engine);
+        output.alerts.flush_due(Instant::now());
         save(store, &mut engine);
     }
 }
@@ -117,8 +126,10 @@ fn load_pause(store: &Store) -> Option<Pause> {
     })
 }
 
-/// Prints notices, holding new entries back while alerts are paused.
+/// Prints notices and shows notifications for new entries, holding them
+/// back while alerts are paused.
 struct Output {
+    alerts: Alerts,
     pause: Option<Pause>,
     /// Whether alerts were paused at the last [`Output::catch_up`].
     was_paused: bool,
@@ -127,8 +138,9 @@ struct Output {
 }
 
 impl Output {
-    fn new(pause: Option<Pause>) -> Self {
+    fn new(pause: Option<Pause>, alerts: Alerts) -> Self {
         let mut output = Self {
+            alerts,
             pause,
             was_paused: false,
             held: Vec::new(),
@@ -220,6 +232,7 @@ impl Output {
         let mut stdout = std::io::stdout().lock();
         for item in held {
             let _ = writeln!(stdout, "{}", show(&item.root.join(&item.path), item.is_dir));
+            self.alerts.push(item, Instant::now());
         }
         let _ = stdout.flush();
     }
