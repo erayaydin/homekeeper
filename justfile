@@ -40,8 +40,9 @@ app-dev:
 app-build:
     pnpm --dir ui tauri build
 
-# Check the UI and lint the tray app
+# Check the UI, and lint and test the tray app
 app-lint:
     pnpm --dir ui check
     pnpm --dir ui build
     cargo clippy --package homekeeper-app --all-targets -- --deny warnings
+    cargo test --package homekeeper-app

@@ -1,0 +1,201 @@
+//! Runs the watcher engine on a background thread, or attaches to a running
+//! `homekeeper daemon`, and keeps the tray's status line current.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::SystemTime;
+
+use homekeeper_core::daemon::{Control, Daemon, DaemonError, Event};
+use homekeeper_core::store::{Store, StoreError};
+use homekeeper_core::watch::FolderWatcher;
+use tauri::menu::MenuItem;
+use tauri::{AppHandle, Manager, Wry};
+
+use crate::status::{Mode, Snapshot};
+
+pub struct Engine {
+    store: Store,
+    home: PathBuf,
+    mode: Mutex<Mode>,
+    control: Mutex<Option<Control>>,
+    status_item: MenuItem<Wry>,
+    /// When the pause timer wakes up, so it is set once per pause.
+    pause_timer: Mutex<Option<SystemTime>>,
+    _files: Option<FolderWatcher>,
+}
+
+impl Engine {
+    /// Starts the engine and the watch on its files. Call once, from setup.
+    pub fn start(app: &AppHandle, status_item: MenuItem<Wry>) {
+        let store = Store::platform();
+        let home = std::env::home_dir();
+        let (Some(store), Some(home)) = (store, home) else {
+            let _ = status_item.set_text("Not watching: cannot find the home folder");
+            return;
+        };
+        let files = watch_files(app, &store);
+        app.manage(Engine {
+            store,
+            home,
+            mode: Mutex::new(Mode::Starting),
+            control: Mutex::new(None),
+            status_item,
+            pause_timer: Mutex::new(None),
+            _files: files,
+        });
+        run(app.clone());
+    }
+
+    /// Stops the engine, if this app runs it.
+    pub fn stop(&self) {
+        if let Some(control) = self.control.lock().expect("control lock").take() {
+            control.stop();
+        }
+    }
+
+    fn set_mode(&self, mode: Mode) {
+        *self.mode.lock().expect("mode lock") = mode;
+    }
+
+    fn mode(&self) -> Mode {
+        self.mode.lock().expect("mode lock").clone()
+    }
+
+    /// Reads the state files again and updates the status line.
+    fn refresh(&self, app: &AppHandle) {
+        let mode = self.mode();
+        let folders = self
+            .store
+            .load_config(&self.home, |name| std::env::var_os(name))
+            .map(|config| config.roots.len())
+            .unwrap_or(0);
+        let pending = self
+            .store
+            .load_pending()
+            .map(|pending| pending.len())
+            .unwrap_or(0);
+        let now = SystemTime::now();
+        let pause = self
+            .store
+            .load_pause()
+            .ok()
+            .flatten()
+            .filter(|pause| pause.active(now));
+        if let Some(end) = pause
+            .and_then(|pause| pause.remaining(now))
+            .map(|left| now + left)
+        {
+            self.wake_at(app, end);
+        }
+        let snapshot = Snapshot {
+            mode,
+            folders,
+            pending,
+            paused: pause.is_some(),
+        };
+        eprintln!("status: {}", snapshot.line());
+        let _ = self.status_item.set_text(snapshot.line());
+    }
+
+    /// Refreshes once at `end`, when a timed pause runs out.
+    fn wake_at(&self, app: &AppHandle, end: SystemTime) {
+        let mut timer = self.pause_timer.lock().expect("pause timer lock");
+        if *timer == Some(end) {
+            return;
+        }
+        *timer = Some(end);
+        let app = app.clone();
+        std::thread::spawn(move || {
+            if let Ok(left) = end.duration_since(SystemTime::now()) {
+                std::thread::sleep(left);
+            }
+            refresh(&app);
+        });
+    }
+}
+
+fn refresh(app: &AppHandle) {
+    if let Some(engine) = app.try_state::<Engine>() {
+        engine.refresh(app);
+    }
+}
+
+/// Runs the daemon on its own thread until stopped. When another daemon
+/// holds the lock, the app attaches to it instead.
+fn run(app: AppHandle) {
+    std::thread::spawn(move || {
+        let engine = app.state::<Engine>();
+        engine.set_mode(Mode::Starting);
+        engine.refresh(&app);
+        let daemon = Daemon::new();
+        *engine.control.lock().expect("control lock") = Some(daemon.control());
+        let result = daemon.run(
+            &engine.store,
+            &engine.home,
+            &|name| std::env::var_os(name),
+            &mut |event| {
+                match event {
+                    Event::Started { .. } => engine.set_mode(Mode::Running),
+                    Event::Warning(message) => eprintln!("warning: {message}"),
+                    _ => {}
+                }
+                engine.refresh(&app);
+            },
+        );
+        engine.control.lock().expect("control lock").take();
+        match result {
+            Ok(()) => return,
+            Err(DaemonError::Store(StoreError::DaemonRunning { .. })) => {
+                engine.set_mode(Mode::Attached);
+            }
+            Err(error) => engine.set_mode(Mode::Failed(error.to_string())),
+        }
+        engine.refresh(&app);
+    });
+}
+
+/// Watches the config and state folders, so the status line follows the
+/// config, the pending list and the pause, whoever changes them. A failed
+/// engine starts again when the config changes, e.g. after
+/// `homekeeper init`.
+fn watch_files(app: &AppHandle, store: &Store) -> Option<FolderWatcher> {
+    let _ = fs::create_dir_all(store.config_dir());
+    let _ = fs::create_dir_all(store.state_dir());
+    let real = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let folders = vec![real(store.config_dir()), real(store.state_dir())];
+    let config_file = store.config_path().file_name().map(ToOwned::to_owned);
+    let watched = [
+        store.config_path(),
+        store.pending_path(),
+        store.pause_path(),
+    ]
+    .map(|path| path.file_name().map(ToOwned::to_owned));
+    let app = app.clone();
+    let started = FolderWatcher::start(&folders, move |path| {
+        let name = path.file_name().map(ToOwned::to_owned);
+        if !watched.contains(&name) {
+            return;
+        }
+        let Some(engine) = app.try_state::<Engine>() else {
+            return;
+        };
+        if name == config_file && matches!(engine.mode(), Mode::Failed(_)) {
+            run(app.clone());
+        } else {
+            engine.refresh(&app);
+        }
+    });
+    match started {
+        Ok((watcher, failed)) => {
+            for error in failed {
+                eprintln!("warning: {error}");
+            }
+            Some(watcher)
+        }
+        Err(error) => {
+            eprintln!("warning: cannot watch the state files: {error}");
+            None
+        }
+    }
+}

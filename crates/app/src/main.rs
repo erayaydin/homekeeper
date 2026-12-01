@@ -1,8 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod engine;
+mod status;
+
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, WindowEvent};
+
+use crate::engine::Engine;
 
 /// The app's name as people see it.
 const TITLE: &str = "Homekeeper";
@@ -18,7 +23,8 @@ fn main() {
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-            tray(app.handle())?;
+            let status = tray(app.handle())?;
+            Engine::start(app.handle(), status);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -32,11 +38,21 @@ fn main() {
         .expect("Homekeeper could not start");
 }
 
-fn tray(app: &AppHandle) -> tauri::Result<()> {
+/// Builds the tray icon and its menu. Returns the menu's status line.
+fn tray(app: &AppHandle) -> tauri::Result<MenuItem<tauri::Wry>> {
+    let status = MenuItem::with_id(app, "status", "Starting…", false, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", format!("Open {TITLE}"), true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let separator = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&open, &separator, &quit])?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &status,
+            &PredefinedMenuItem::separator(app)?,
+            &open,
+            &PredefinedMenuItem::separator(app)?,
+            &quit,
+        ],
+    )?;
     let mut tray = TrayIconBuilder::new()
         .menu(&menu)
         .tooltip(TITLE)
@@ -53,14 +69,19 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
         })
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => show_window(app),
-            "quit" => app.exit(0),
+            "quit" => {
+                if let Some(engine) = app.try_state::<Engine>() {
+                    engine.stop();
+                }
+                app.exit(0);
+            }
             _ => {}
         });
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
-    Ok(())
+    Ok(status)
 }
 
 /// Shows the window and brings it to the front.
