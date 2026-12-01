@@ -6,6 +6,7 @@
 //! <state dir>/           written by Homekeeper, about this machine only
 //!   baseline/<root name>-<hash>.txt
 //!   pending.json
+//!   lock                 held while baselines are read and rewritten
 //! ```
 
 use std::ffi::OsString;
@@ -32,6 +33,12 @@ pub enum StoreError {
         #[source]
         source: io::Error,
     },
+    #[error("cannot lock {}: {source}", path.display())]
+    Lock {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
     #[error("no config at {}; run `homekeeper init` to create one", .0.display())]
     NoConfig(PathBuf),
     #[error("{}: {source}", path.display())]
@@ -52,6 +59,12 @@ pub enum StoreError {
         #[source]
         source: PendingError,
     },
+}
+
+/// Holds the state lock until dropped.
+#[derive(Debug)]
+pub struct StateLock {
+    _file: fs::File,
 }
 
 /// The config and state folders.
@@ -150,6 +163,26 @@ impl Store {
             .map_err(|source| StoreError::Baseline { path, source })
     }
 
+    /// Waits for and takes the state lock, so only one process at a time
+    /// reads and rewrites the baselines. The OS releases it if the process
+    /// dies.
+    pub fn lock_state(&self) -> Result<StateLock, StoreError> {
+        let path = self.state_dir.join("lock");
+        let lock = |source| StoreError::Lock {
+            path: path.clone(),
+            source,
+        };
+        fs::create_dir_all(&self.state_dir).map_err(lock)?;
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .map_err(lock)?;
+        file.lock().map_err(lock)?;
+        Ok(StateLock { _file: file })
+    }
+
     pub fn pending_path(&self) -> PathBuf {
         self.state_dir.join("pending.json")
     }
@@ -239,6 +272,17 @@ mod tests {
         slashed
             .split('/')
             .fold(PathBuf::from(root), |path, part| path.join(part))
+    }
+
+    #[test]
+    fn state_lock_excludes_others_until_dropped() {
+        let state = tempfile::tempdir().unwrap();
+        let store = Store::new("config", state.path());
+        let lock = store.lock_state().unwrap();
+        let other = fs::File::open(state.path().join("lock")).unwrap();
+        assert!(other.try_lock().is_err());
+        drop(lock);
+        assert!(other.try_lock().is_ok());
     }
 
     #[test]

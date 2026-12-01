@@ -110,6 +110,23 @@ impl Roots {
         Some((index, relative.to_owned()))
     }
 
+    /// The index of the root whose configured path is `path`.
+    pub fn find(&self, path: &Path) -> Option<usize> {
+        self.roots.iter().position(|root| root.root.path == path)
+    }
+
+    /// Like [`Roots::locate`], for a path a person typed: made absolute
+    /// against the current folder, with symlinks resolved. The entry itself
+    /// need not exist.
+    pub fn locate_user_path(&self, path: &Path) -> Option<(usize, PathBuf)> {
+        let absolute = std::path::absolute(path).ok()?;
+        let real = fs::canonicalize(&absolute).ok().or_else(|| {
+            let parent = fs::canonicalize(absolute.parent()?).ok()?;
+            Some(parent.join(absolute.file_name()?))
+        });
+        self.locate(&real.unwrap_or(absolute))
+    }
+
     /// The real paths of every root but the one at `index`, so a walk of it
     /// skips the ones nested in it.
     pub fn other_watch_paths(&self, index: usize) -> Vec<PathBuf> {

@@ -4,10 +4,13 @@ use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use homekeeper_core::accept::{Target, accept};
 use homekeeper_core::allow::Case;
 use homekeeper_core::check::{baseline_root, check_root};
 use homekeeper_core::config::{Config, Root, default_allow, default_roots, escape_path, template};
 use homekeeper_core::expand::expand;
+use homekeeper_core::pending::PendingItem;
+use homekeeper_core::roots::Roots;
 use homekeeper_core::scan::Problems;
 use homekeeper_core::store::Store;
 
@@ -58,6 +61,20 @@ enum Command {
     /// List new entries that were reported and not yet decided on.
     Pending,
 
+    /// Accept entries on this machine, so they are no longer new.
+    ///
+    /// Adds them to their watched folder's baseline in the state folder. In a
+    /// recursive folder, a folder's current contents are accepted too. To
+    /// allow entries by name on every machine, use `allow` instead.
+    Accept {
+        /// Entries to accept
+        #[arg(required_unless_present = "pending")]
+        paths: Vec<PathBuf>,
+        /// Accept every pending entry
+        #[arg(long, conflicts_with = "paths")]
+        pending: bool,
+    },
+
     /// Take the baseline again, accepting everything in the folder now.
     Baseline {
         /// Watched folders to take it for [default: all]
@@ -97,6 +114,7 @@ fn run(cli: Cli) -> Result<u8, String> {
         Command::Check => check(&store),
         Command::Daemon => daemon::run(&store),
         Command::Pending => pending(&store),
+        Command::Accept { paths, pending } => accept_entries(&store, &paths, pending),
         Command::Init { watch } => init(&store, &watch),
         Command::Baseline { roots } => baseline(&store, &roots),
     }
@@ -240,9 +258,33 @@ fn warn(problems: &Problems) {
     }
 }
 
-fn pending(store: &Store) -> Result<u8, String> {
+fn load_roots(store: &Store) -> Result<Roots, String> {
+    let config = load_config(store, &home()?)?;
+    Roots::load(&config, store, Case::platform()).map_err(|error| error.to_string())
+}
+
+/// The pending items that are still new: the daemon may not have caught up
+/// with entries accepted or allowed since it reported them.
+fn still_pending(store: &Store, roots: &Roots) -> Result<Vec<PendingItem>, String> {
     let pending = store.load_pending().map_err(|error| error.to_string())?;
-    for item in pending.iter() {
+    Ok(pending
+        .iter()
+        .filter(|item| {
+            roots
+                .find(&item.root)
+                .and_then(|index| roots.get(index))
+                .is_some_and(|root| {
+                    !root.allow.allows(&item.path, item.is_dir)
+                        && !root.baseline.contains(&item.path)
+                })
+        })
+        .collect())
+}
+
+fn pending(store: &Store) -> Result<u8, String> {
+    let roots = load_roots(store)?;
+    let pending = still_pending(store, &roots)?;
+    for item in &pending {
         println!("{}", show(&item.root.join(&item.path), item.is_dir));
     }
     eprintln!(
@@ -253,6 +295,53 @@ fn pending(store: &Store) -> Result<u8, String> {
             pending.len().to_string()
         }
     );
+    Ok(0)
+}
+
+fn accept_entries(store: &Store, paths: &[PathBuf], all_pending: bool) -> Result<u8, String> {
+    let roots = load_roots(store)?;
+    let targets: Vec<Target> = if all_pending {
+        still_pending(store, &roots)?
+            .into_iter()
+            .filter_map(|item| {
+                Some(Target {
+                    root: roots.find(&item.root)?,
+                    path: item.path,
+                })
+            })
+            .collect()
+    } else {
+        paths
+            .iter()
+            .map(|path| {
+                let (root, path) = roots
+                    .locate_user_path(path)
+                    .ok_or_else(|| format!("{} is not inside a watched folder", path.display()))?;
+                Ok(Target { root, path })
+            })
+            .collect::<Result<_, String>>()?
+    };
+    let (added, problems) =
+        accept(&roots, store, Case::platform(), &targets).map_err(|error| error.to_string())?;
+    warn(&problems);
+    for (target, added) in targets.iter().zip(added) {
+        let Some(root) = roots.get(target.root) else {
+            continue;
+        };
+        let shown = root.root.path.join(&target.path);
+        match added {
+            0 => eprintln!("{} was already accepted", shown.display()),
+            1 => eprintln!("accepted {}", shown.display()),
+            n => eprintln!(
+                "accepted {} and {} entries inside it",
+                shown.display(),
+                n - 1
+            ),
+        }
+    }
+    if targets.is_empty() {
+        eprintln!("nothing pending to accept");
+    }
     Ok(0)
 }
 

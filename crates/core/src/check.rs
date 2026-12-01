@@ -58,7 +58,8 @@ pub fn check_root(
 }
 
 /// Takes and saves the baseline of `root`, one of `config`'s roots,
-/// replacing any saved one. Returns how many entries it holds.
+/// replacing any saved one, while holding the state lock. Returns how many
+/// entries it holds.
 pub fn baseline_root(
     config: &Config,
     root: &Root,
@@ -66,6 +67,7 @@ pub fn baseline_root(
     case: Case,
 ) -> Result<(usize, Problems), CheckError> {
     let allow = allowlist(config, root, case)?;
+    let _lock = store.lock_state()?;
     let (baseline, problems) = take_baseline(
         &root.path,
         root.recursive,

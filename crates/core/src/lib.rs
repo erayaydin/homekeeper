@@ -1,5 +1,6 @@
 //! Watcher engine, config and allowlist for Homekeeper.
 
+pub mod accept;
 pub mod allow;
 pub mod baseline;
 pub mod check;
