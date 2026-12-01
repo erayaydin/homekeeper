@@ -54,28 +54,34 @@ pub fn expand(
     Ok(expanded.components().collect())
 }
 
-/// Replaces the variables in `text`. `path` is the whole original path, for
-/// error messages.
-fn substitute(
-    text: &str,
-    path: &str,
-    var: &impl Fn(&str) -> Option<OsString>,
-) -> Result<String, ExpandError> {
-    let invalid = || ExpandError::InvalidVariable {
-        path: path.to_owned(),
-    };
-    let mut out = String::with_capacity(text.len());
+/// A piece of a path as written.
+enum Token<'a> {
+    Text(&'a str),
+    /// `$$`.
+    Dollar,
+    /// `$NAME`, `${NAME}` or `${NAME:-fallback}`.
+    Variable {
+        name: &'a str,
+        fallback: Option<&'a str>,
+    },
+}
+
+/// Splits `text` into tokens, or `None` when a variable is invalid.
+fn tokens(text: &str) -> Option<Vec<Token<'_>>> {
+    let mut tokens = Vec::new();
     let mut rest = text;
     while let Some(dollar) = rest.find('$') {
-        out.push_str(&rest[..dollar]);
+        if dollar > 0 {
+            tokens.push(Token::Text(&rest[..dollar]));
+        }
         rest = &rest[dollar + 1..];
         if let Some(after) = rest.strip_prefix('$') {
-            out.push('$');
+            tokens.push(Token::Dollar);
             rest = after;
             continue;
         }
         let (name, fallback, after) = if let Some(braced) = rest.strip_prefix('{') {
-            let end = braced.find('}').ok_or_else(invalid)?;
+            let end = braced.find('}')?;
             let (name, fallback) = match braced[..end].split_once(":-") {
                 Some((name, fallback)) => (name, Some(fallback)),
                 None => (&braced[..end], None),
@@ -86,23 +92,67 @@ fn substitute(
             (&rest[..end], None, &rest[end..])
         };
         if !is_name(name) {
-            return Err(invalid());
+            return None;
         }
-        match lookup(name, path, var)? {
-            Some(value) => out.push_str(&value),
-            None => match fallback {
-                Some(fallback) => out.push_str(&substitute(fallback, path, var)?),
-                None => {
-                    return Err(ExpandError::UnsetVariable {
-                        path: path.to_owned(),
-                        name: name.to_owned(),
-                    });
-                }
-            },
-        }
+        tokens.push(Token::Variable { name, fallback });
         rest = after;
     }
-    out.push_str(rest);
+    if !rest.is_empty() {
+        tokens.push(Token::Text(rest));
+    }
+    Some(tokens)
+}
+
+/// The names of the variables `path` uses, fallbacks included, in order and
+/// without repeats. Empty when `path` is invalid.
+pub fn variables(path: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    collect_variables(path, &mut names);
+    names
+}
+
+fn collect_variables(text: &str, names: &mut Vec<String>) {
+    for token in tokens(text).unwrap_or_default() {
+        if let Token::Variable { name, fallback } = token {
+            if !names.iter().any(|known| known == name) {
+                names.push(name.to_owned());
+            }
+            if let Some(fallback) = fallback {
+                collect_variables(fallback, names);
+            }
+        }
+    }
+}
+
+/// Replaces the variables in `text`. `path` is the whole original path, for
+/// error messages.
+fn substitute(
+    text: &str,
+    path: &str,
+    var: &impl Fn(&str) -> Option<OsString>,
+) -> Result<String, ExpandError> {
+    let tokens = tokens(text).ok_or_else(|| ExpandError::InvalidVariable {
+        path: path.to_owned(),
+    })?;
+    let mut out = String::with_capacity(text.len());
+    for token in tokens {
+        match token {
+            Token::Text(text) => out.push_str(text),
+            Token::Dollar => out.push('$'),
+            Token::Variable { name, fallback } => match lookup(name, path, var)? {
+                Some(value) => out.push_str(&value),
+                None => match fallback {
+                    Some(fallback) => out.push_str(&substitute(fallback, path, var)?),
+                    None => {
+                        return Err(ExpandError::UnsetVariable {
+                            path: path.to_owned(),
+                            name: name.to_owned(),
+                        });
+                    }
+                },
+            },
+        }
+    }
     Ok(out)
 }
 
@@ -291,6 +341,13 @@ mod tests {
                 "{path}"
             );
         }
+    }
+
+    #[test]
+    fn lists_variables_with_fallbacks() {
+        assert_eq!(variables("${A:-$B/x}/$A/$$C/${D}"), ["A", "B", "D"]);
+        assert!(variables("~/.config").is_empty());
+        assert!(variables("~/${broken").is_empty());
     }
 
     #[cfg(unix)]

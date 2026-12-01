@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use clap::Subcommand;
+use homekeeper_core::config::used_variables;
+use homekeeper_core::store::Store;
 
 use crate::{NAME, TITLE};
 
@@ -31,6 +33,9 @@ pub enum Action {
 /// A command line: the program, then its arguments.
 type Cmd = Vec<String>;
 
+/// Environment variables passed to the service, as name and value.
+type Env = [(String, String)];
+
 /// How to manage the service on this OS.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Plan {
@@ -49,10 +54,14 @@ pub struct Plan {
     pub logs: Option<String>,
 }
 
-pub fn run(action: Action, daemon_args: &[String]) -> Result<u8, String> {
+pub fn run(action: Action, store: &Store, daemon_args: &[String]) -> Result<u8, String> {
     let exe = std::env::current_exe()
         .map_err(|error| format!("cannot find the homekeeper program: {error}"))?;
-    let plan = plan(&exe, daemon_args)?;
+    let variables = Variables::of(store);
+    let plan = plan(&exe, daemon_args, &variables.passed)?;
+    if matches!(action, Action::Install { .. }) {
+        variables.explain();
+    }
     match action {
         Action::Install { dry_run: true } => {
             if let Some((path, text)) = &plan.file {
@@ -136,38 +145,132 @@ fn execute(command: &Cmd) -> Result<(), String> {
     }
 }
 
+/// The environment variables the config's watch paths use, and what the
+/// service gets of them.
+struct Variables {
+    /// Set here, so passed to the service.
+    passed: Vec<(String, String)>,
+    /// Not set here, so the service does not get them either.
+    unset: Vec<String>,
+    /// Set here, and seen by the service already: the systemd user manager
+    /// has the same value.
+    seen: Vec<String>,
+}
+
+impl Variables {
+    fn of(store: &Store) -> Self {
+        let names = store
+            .read_config()
+            .ok()
+            .and_then(|text| used_variables(&text).ok())
+            .unwrap_or_default();
+        let manager = if cfg!(any(target_os = "macos", windows)) {
+            Vec::new()
+        } else {
+            systemd_environment()
+        };
+        let mut variables = Self {
+            passed: Vec::new(),
+            unset: Vec::new(),
+            seen: Vec::new(),
+        };
+        for name in names {
+            match std::env::var(&name) {
+                Ok(value) if !value.is_empty() => {
+                    if manager
+                        .iter()
+                        .any(|(known, known_value)| *known == name && *known_value == value)
+                    {
+                        variables.seen.push(name);
+                    } else {
+                        variables.passed.push((name, value));
+                    }
+                }
+                _ => variables.unset.push(name),
+            }
+        }
+        if cfg!(windows) {
+            // A task cannot be given variables; it sees the user's own.
+            variables
+                .seen
+                .extend(variables.passed.drain(..).map(|(name, _)| name));
+        }
+        variables
+    }
+
+    fn explain(&self) {
+        for name in &self.unset {
+            eprintln!(
+                "warning: ${name} is not set here, so the service does not get it either; a watch path using it falls back or fails"
+            );
+        }
+        if cfg!(windows) && !self.seen.is_empty() {
+            eprintln!(
+                "the config uses {}; the service sees them only as user environment variables (System Properties > Environment Variables), not ones set in a terminal",
+                dollars(&self.seen)
+            );
+        }
+        if !self.passed.is_empty() {
+            let names: Vec<String> = self.passed.iter().map(|(name, _)| name.clone()).collect();
+            eprintln!(
+                "passing {} to the service as they are now; run `homekeeper service install` again after changing them",
+                dollars(&names)
+            );
+        }
+    }
+}
+
+/// `$A, $B`.
+fn dollars(names: &[String]) -> String {
+    names
+        .iter()
+        .map(|name| format!("${name}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// The plan for this OS, for the program at `exe` run as `exe daemon
-/// <daemon_args>`.
-fn plan(exe: &Path, daemon_args: &[String]) -> Result<Plan, String> {
+/// <daemon_args>` with the variables `env`.
+fn plan(exe: &Path, daemon_args: &[String], env: &Env) -> Result<Plan, String> {
     let mut args = vec![exe.to_string_lossy().into_owned(), "daemon".to_owned()];
     args.extend(daemon_args.iter().cloned());
     if cfg!(target_os = "macos") {
         let home = std::env::home_dir().ok_or("cannot find the home folder")?;
         let uid = uid()?;
-        Ok(launchd_plan(&home, &uid, &args))
+        Ok(launchd_plan(&home, &uid, &args, env))
     } else if cfg!(windows) {
         Ok(schtasks_plan(&args))
     } else {
-        Ok(systemd_plan(&systemd_config_dir()?, &args))
+        Ok(systemd_plan(&systemd_config_dir()?, &args, env))
     }
+}
+
+/// The systemd user manager's environment, which services get; empty when
+/// it cannot be read.
+fn systemd_environment() -> Vec<(String, String)> {
+    Command::new("systemctl")
+        .args(["--user", "show-environment"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| {
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .filter_map(|line| line.split_once('='))
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The config folder systemd searches for user units: `$XDG_CONFIG_HOME`
 /// as the user manager has it, which may differ from the shell's, or
 /// `~/.config`.
 fn systemd_config_dir() -> Result<PathBuf, String> {
-    let from_manager = Command::new("systemctl")
-        .args(["--user", "show-environment"])
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .and_then(|output| {
-            String::from_utf8_lossy(&output.stdout)
-                .lines()
-                .find_map(|line| line.strip_prefix("XDG_CONFIG_HOME="))
-                .filter(|value| Path::new(value).is_absolute())
-                .map(PathBuf::from)
-        });
+    let from_manager = systemd_environment()
+        .into_iter()
+        .find(|(name, value)| name == "XDG_CONFIG_HOME" && Path::new(value).is_absolute())
+        .map(|(_, value)| PathBuf::from(value));
     match from_manager {
         Some(dir) => Ok(dir),
         None => Ok(std::env::home_dir()
@@ -176,16 +279,26 @@ fn systemd_config_dir() -> Result<PathBuf, String> {
     }
 }
 
-pub fn systemd_plan(config_dir: &Path, args: &[String]) -> Plan {
+pub fn systemd_plan(config_dir: &Path, args: &[String], env: &Env) -> Plan {
     let unit = format!("{NAME}.service");
     let path = config_dir.join("systemd").join("user").join(&unit);
     let exec: Vec<String> = args.iter().map(|arg| systemd_quote(arg)).collect();
+    let environment: String = env
+        .iter()
+        .map(|(name, value)| {
+            let assignment = format!("{name}={value}")
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('%', "%%");
+            format!("Environment=\"{assignment}\"\n")
+        })
+        .collect();
     let text = format!(
         "[Unit]
 Description={TITLE}, catches the litterbugs dumping junk in your home
 
 [Service]
-ExecStart={}
+{environment}ExecStart={}
 Restart=on-failure
 RestartSec=5
 
@@ -230,7 +343,7 @@ fn systemd_quote(word: &str) -> String {
     }
 }
 
-pub fn launchd_plan(home: &Path, uid: &str, args: &[String]) -> Plan {
+pub fn launchd_plan(home: &Path, uid: &str, args: &[String], env: &Env) -> Plan {
     let path = home
         .join("Library")
         .join("LaunchAgents")
@@ -245,6 +358,21 @@ pub fn launchd_plan(home: &Path, uid: &str, args: &[String]) -> Plan {
         .map(|arg| format!("    <string>{}</string>\n", xml_escape(arg)))
         .collect();
     let log_text = xml_escape(&log.to_string_lossy());
+    let environment = if env.is_empty() {
+        String::new()
+    } else {
+        let entries: String = env
+            .iter()
+            .map(|(name, value)| {
+                format!(
+                    "    <key>{}</key>\n    <string>{}</string>\n",
+                    xml_escape(name),
+                    xml_escape(value)
+                )
+            })
+            .collect();
+        format!("  <key>EnvironmentVariables</key>\n  <dict>\n{entries}  </dict>\n")
+    };
     let text = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -255,7 +383,7 @@ pub fn launchd_plan(home: &Path, uid: &str, args: &[String]) -> Plan {
   <key>ProgramArguments</key>
   <array>
 {program}  </array>
-  <key>RunAtLoad</key>
+{environment}  <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
   <dict>
@@ -377,6 +505,7 @@ mod tests {
         let plan = systemd_plan(
             Path::new("/home/me/.config"),
             &args(&["/usr/bin/homekeeper", "daemon"]),
+            &[],
         );
         let (path, text) = plan.file.unwrap();
         assert_eq!(
@@ -424,6 +553,7 @@ WantedBy=default.target
             Path::new("/Users/me"),
             "501",
             &args(&["/Applications/A & B/hk", "daemon"]),
+            &[],
         );
         let (path, text) = plan.file.unwrap();
         assert_eq!(
@@ -449,6 +579,34 @@ WantedBy=default.target
             plan.stop[0],
             args(&["launchctl", "bootout", "gui/501/homekeeper"])
         );
+    }
+
+    #[test]
+    fn systemd_unit_passes_variables() {
+        let env = [
+            ("DATA".to_owned(), "/srv/data".to_owned()),
+            ("ODD".to_owned(), r#"a "quoted" 100% \ path"#.to_owned()),
+        ];
+        let (_, text) = systemd_plan(Path::new("/c"), &args(&["hk", "daemon"]), &env)
+            .file
+            .unwrap();
+        assert!(
+            text.contains(
+                "[Service]\nEnvironment=\"DATA=/srv/data\"\nEnvironment=\"ODD=a \\\"quoted\\\" 100%% \\\\ path\"\nExecStart=hk daemon\n"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn launchd_plist_passes_variables() {
+        let env = [("DATA".to_owned(), "/srv/a&b".to_owned())];
+        let (_, text) = launchd_plan(Path::new("/Users/me"), "501", &args(&["hk"]), &env)
+            .file
+            .unwrap();
+        assert!(text.contains(
+            "  <key>EnvironmentVariables</key>\n  <dict>\n    <key>DATA</key>\n    <string>/srv/a&amp;b</string>\n  </dict>\n"
+        ));
     }
 
     #[test]

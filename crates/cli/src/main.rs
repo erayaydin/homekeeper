@@ -200,7 +200,7 @@ fn run(cli: Cli) -> Result<u8, String> {
         Command::Allow { rules, root, .. } => allow_rules(&store, &rules, root.as_deref()),
         Command::Watch { action } => watch::run(&store, action),
         Command::Status => status(&store),
-        Command::Service { action } => service::run(action, &daemon_args),
+        Command::Service { action } => service::run(action, &store, &daemon_args),
         Command::Pause { duration } => pause(&store, duration),
         Command::Resume => resume(&store),
         Command::Init { watch } => init(&store, &watch),

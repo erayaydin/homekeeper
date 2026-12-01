@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::expand::{ExpandError, expand};
+use crate::expand::{ExpandError, expand, variables};
 
 /// The parsed config, with every root path expanded to an absolute path.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,6 +101,21 @@ impl Config {
                 .map_or(DEFAULT_BATCH, Duration::from_millis),
         })
     }
+}
+
+/// The environment variables the config's watch paths use, fallbacks
+/// included, without repeats.
+pub fn used_variables(text: &str) -> Result<Vec<String>, ConfigError> {
+    let raw: RawConfig = toml::from_str(text)?;
+    let mut names: Vec<String> = Vec::new();
+    for watch in raw.watch {
+        for name in variables(&watch.path) {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    Ok(names)
 }
 
 /// The roots `init` watches by default, before checking they exist.
@@ -283,6 +298,14 @@ mod tests {
     fn rejects_invalid_watch_path() {
         let error = parse("[[watch]]\npath = \"Documents\"\n").unwrap_err();
         assert!(matches!(error, ConfigError::Path(ExpandError::Relative(_))));
+    }
+
+    #[test]
+    fn lists_used_variables() {
+        let text = "[[watch]]\npath = \"${XDG_CONFIG_HOME:-~/.config}\"\n\
+                    [[watch]]\npath = \"$DATA/a\"\n\
+                    [[watch]]\npath = \"$DATA/b\"\n";
+        assert_eq!(used_variables(text).unwrap(), ["XDG_CONFIG_HOME", "DATA"]);
     }
 
     #[test]
