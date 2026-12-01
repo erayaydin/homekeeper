@@ -28,6 +28,18 @@ lint:
     cargo clippy --all-targets -- --deny warnings
     actionlint
 
+# Install the tooling
+install:
+    pnpm install --frozen-lockfile
+
+# Describe a change for the next release's changelog
+changeset: install
+    pnpm changeset
+
+# Bump the version and write the changelog from the changesets
+version: install
+    pnpm version-packages
+
 # Install the UI's packages
 ui-install:
     pnpm --dir ui install --frozen-lockfile

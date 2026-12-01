@@ -1,0 +1,13 @@
+{
+  "name": "homekeeper",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Catches the litterbugs dumping junk in your home folder.",
+  "scripts": {
+    "changeset": "changeset",
+    "version-packages": "changeset version && node scripts/sync-version.mjs"
+  },
+  "devDependencies": {
+    "@changesets/cli": "^3.1.0"
+  }
+}
