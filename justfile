@@ -1,19 +1,22 @@
 set windows-shell := ["pwsh", "-NoLogo", "-NoProfile", "-Command"]
 
+# Where the Tauri CLI
+export TAURI_APP_PATH := justfile_directory() / "crates" / "app"
+
 default:
     @just --list
 
-# Build every crate
+# Build the core and the CLI
 build:
-    cargo build --workspace
+    cargo build
 
 # Run the CLI
 run *args:
     cargo run --quiet --package homekeeper-cli -- {{args}}
 
-# Run all tests
+# Run the core and CLI tests
 test:
-    cargo test --workspace
+    cargo test
 
 # Format the code
 fmt:
@@ -22,5 +25,23 @@ fmt:
 # Check formatting, code and workflow lints
 lint:
     cargo fmt --all --check
-    cargo clippy --workspace --all-targets -- --deny warnings
+    cargo clippy --all-targets -- --deny warnings
     actionlint
+
+# Install the UI's packages
+ui-install:
+    pnpm --dir ui install --frozen-lockfile
+
+# Run the tray app, reloading the UI as it changes
+app-dev:
+    pnpm --dir ui tauri dev
+
+# Build the tray app and its installers
+app-build:
+    pnpm --dir ui tauri build
+
+# Check the UI and lint the tray app
+app-lint:
+    pnpm --dir ui check
+    pnpm --dir ui build
+    cargo clippy --package homekeeper-app --all-targets -- --deny warnings
