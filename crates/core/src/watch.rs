@@ -89,6 +89,43 @@ impl Watcher {
     }
 }
 
+/// Watches a few folders, not recursively, for any change to their entries,
+/// in-place writes included: for the daemon's own config and baselines.
+pub struct FolderWatcher {
+    _watcher: RecommendedWatcher,
+}
+
+impl FolderWatcher {
+    /// Starts watching `folders` and hands every changed path to `send`, on
+    /// the watcher's own thread. Folders that cannot be watched are returned.
+    pub fn start(
+        folders: &[PathBuf],
+        mut send: impl FnMut(PathBuf) + Send + 'static,
+    ) -> Result<(Self, Vec<WatchError>), notify::Error> {
+        let config = Config::default().with_event_kinds(EventKindMask::CORE);
+        let mut watcher = <RecommendedWatcher as notify::Watcher>::new(
+            move |event: notify::Result<Event>| {
+                if let Ok(event) = event {
+                    event.paths.into_iter().for_each(&mut send);
+                }
+            },
+            config,
+        )?;
+        let mut failed = Vec::new();
+        for folder in folders {
+            if let Err(source) =
+                notify::Watcher::watch(&mut watcher, folder, RecursiveMode::NonRecursive)
+            {
+                failed.push(WatchError {
+                    path: folder.clone(),
+                    source,
+                });
+            }
+        }
+        Ok((Self { _watcher: watcher }, failed))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use notify::event::{CreateKind, Flag, ModifyKind, RemoveKind, RenameMode};

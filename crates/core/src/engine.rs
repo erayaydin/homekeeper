@@ -78,6 +78,19 @@ impl Engine {
         added
     }
 
+    /// Switches to `roots`, as after the config or a baseline changed, and
+    /// scans every root: items that are now accepted or allowed leave the
+    /// pending list, and entries that are new now are reported. Pending items
+    /// of roots no longer watched are dropped.
+    pub fn replace_roots(&mut self, roots: Roots, settle: Duration) -> Vec<Notice> {
+        self.changed |= self
+            .pending
+            .retain(|root, _| roots.iter().any(|watched| watched.root.path == root));
+        self.roots = roots;
+        self.settle = settle;
+        self.scan_all()
+    }
+
     /// Scans every root, as at startup.
     pub fn scan_all(&mut self) -> Vec<Notice> {
         (0..self.roots.len())

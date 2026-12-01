@@ -7,11 +7,12 @@
 //!   baseline/<root name>-<hash>.txt
 //!   pending.json
 //!   lock                 held while the config or baselines are rewritten
+//!   daemon.lock          held by the running daemon, holding its PID
 //! ```
 
 use std::ffi::OsString;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use crate::allow::Case;
@@ -39,6 +40,8 @@ pub enum StoreError {
         #[source]
         source: io::Error,
     },
+    #[error("another daemon is running{}", .pid.map(|pid| format!(" (pid {pid})")).unwrap_or_default())]
+    DaemonRunning { pid: Option<u32> },
     #[error("no config at {}; run `homekeeper init` to create one", .0.display())]
     NoConfig(PathBuf),
     #[error("{}: {source}", path.display())]
@@ -64,6 +67,12 @@ pub enum StoreError {
 /// Holds the state lock until dropped.
 #[derive(Debug)]
 pub struct StateLock {
+    _file: fs::File,
+}
+
+/// Held by the running daemon until dropped.
+#[derive(Debug)]
+pub struct DaemonLock {
     _file: fs::File,
 }
 
@@ -198,6 +207,39 @@ impl Store {
         Ok(StateLock { _file: file })
     }
 
+    /// Takes the daemon lock and writes this process's PID into it, or
+    /// fails at once when another daemon holds it. The OS releases it if the
+    /// daemon dies.
+    pub fn lock_daemon(&self) -> Result<DaemonLock, StoreError> {
+        let path = self.state_dir.join("daemon.lock");
+        let lock = |source| StoreError::Lock {
+            path: path.clone(),
+            source,
+        };
+        fs::create_dir_all(&self.state_dir).map_err(lock)?;
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .map_err(lock)?;
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => {
+                // Windows does not let others read a locked file.
+                let pid = fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|text| text.trim().parse().ok());
+                return Err(StoreError::DaemonRunning { pid });
+            }
+            Err(fs::TryLockError::Error(source)) => return Err(lock(source)),
+        }
+        file.set_len(0).map_err(lock)?;
+        writeln!(file, "{}", std::process::id()).map_err(lock)?;
+        Ok(DaemonLock { _file: file })
+    }
+
     pub fn pending_path(&self) -> PathBuf {
         self.state_dir.join("pending.json")
     }
@@ -298,6 +340,23 @@ mod tests {
         assert!(other.try_lock().is_err());
         drop(lock);
         assert!(other.try_lock().is_ok());
+    }
+
+    #[test]
+    fn second_daemon_lock_fails_with_pid() {
+        let state = tempfile::tempdir().unwrap();
+        let store = Store::new("config", state.path());
+        let lock = store.lock_daemon().unwrap();
+        let error = store.lock_daemon().unwrap_err();
+        assert!(matches!(error, StoreError::DaemonRunning { .. }), "{error}");
+        if cfg!(unix) {
+            assert!(matches!(
+                error,
+                StoreError::DaemonRunning { pid: Some(pid) } if pid == std::process::id()
+            ));
+        }
+        drop(lock);
+        assert!(store.lock_daemon().is_ok());
     }
 
     #[test]

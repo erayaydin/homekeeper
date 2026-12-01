@@ -92,6 +92,19 @@ impl Daemon {
             .expect("no new entry printed")
     }
 
+    /// Waits for a stderr line starting with `prefix`.
+    fn wait_stderr(&self, prefix: &str) {
+        loop {
+            let line = self
+                .stderr
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap_or_else(|_| panic!("no {prefix:?} on stderr"));
+            if line.starts_with(prefix) {
+                return;
+            }
+        }
+    }
+
     fn stop(self) {
         drop(self);
     }
@@ -190,4 +203,77 @@ fn pending_is_empty_before_any_daemon() {
     let output = folders.homekeeper(&["pending"]).output().unwrap();
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(output.stdout, b"");
+}
+
+#[test]
+fn second_daemon_refuses_to_start() {
+    let folders = Folders::new(&[]);
+    let _daemon = Daemon::start(&folders);
+    let output = folders.homekeeper(&["daemon"]).output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("another daemon is running")
+    );
+}
+
+#[test]
+fn picks_up_new_allow_rule() {
+    let folders = Folders::new(&[]);
+    let daemon = Daemon::start(&folders);
+    let root = folders.root.path().to_str().unwrap().to_owned();
+    let output = folders
+        .homekeeper(&["allow", "*.log", "--root", &root])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    daemon.wait_stderr("reloaded");
+    thread::sleep(Duration::from_millis(500));
+    fs::write(folders.root.path().join("debug.log"), "").unwrap();
+    fs::write(folders.root.path().join(".junk"), "").unwrap();
+    assert_eq!(daemon.next_line(), folders.path(".junk"));
+}
+
+#[test]
+fn accepted_entry_leaves_pending_file() {
+    let folders = Folders::new(&[".junk"]);
+    let daemon = Daemon::start(&folders);
+    assert_eq!(daemon.next_line(), folders.path(".junk"));
+    let accepted = folders
+        .homekeeper(&["accept", &folders.path(".junk")])
+        .output()
+        .unwrap();
+    assert_eq!(accepted.status.code(), Some(0));
+    daemon.wait_stderr("reloaded");
+    let store = homekeeper_core::store::Store::new(folders.config.path(), folders.state.path());
+    assert!(store.load_pending().unwrap().is_empty());
+}
+
+#[test]
+fn watches_root_added_to_config() {
+    let folders = Folders::new(&[]);
+    let daemon = Daemon::start(&folders);
+    let added = tempfile::tempdir().unwrap();
+    let config = folders.config.path().join("config.toml");
+    let text = fs::read_to_string(&config).unwrap()
+        + &format!("\n[[watch]]\npath = {:?}\n", added.path().to_str().unwrap());
+    fs::write(&config, text).unwrap();
+    daemon.wait_stderr("reloaded; watching 2 folders");
+    thread::sleep(Duration::from_millis(500));
+    fs::write(added.path().join(".junk"), "").unwrap();
+    assert_eq!(
+        daemon.next_line(),
+        format!("{}{MAIN_SEPARATOR}.junk", added.path().display())
+    );
+}
+
+#[test]
+fn keeps_running_on_invalid_config() {
+    let folders = Folders::new(&[]);
+    let daemon = Daemon::start(&folders);
+    fs::write(folders.config.path().join("config.toml"), "not toml [").unwrap();
+    daemon.wait_stderr("warning: kept the previous config");
+    fs::write(folders.root.path().join(".junk"), "").unwrap();
+    assert_eq!(daemon.next_line(), folders.path(".junk"));
 }

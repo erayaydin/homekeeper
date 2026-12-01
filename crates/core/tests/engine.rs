@@ -83,6 +83,29 @@ fn rescan_of_other_folder_leaves_root_alone() {
 }
 
 #[test]
+fn replacing_roots_drops_items_now_accepted() {
+    let mut setup = setup(&["a", "b"]);
+    setup.engine.scan_all();
+    let state = tempfile::tempdir().unwrap();
+    let store = Store::new(state.path(), state.path());
+    let text = format!(
+        "[[watch]]\npath = {:?}\nallow = [\"a\"]\n",
+        setup.root.path().to_str().unwrap()
+    );
+    let config = Config::parse(&text, setup.root.path(), |_| None).unwrap();
+    let roots = Roots::load(&config, &store, Case::platform()).unwrap();
+    let notices = setup.engine.replace_roots(roots, Duration::from_secs(1));
+    assert!(notices.is_empty());
+    let left: Vec<_> = setup
+        .engine
+        .pending()
+        .iter()
+        .map(|item| item.path.to_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(left, ["b"]);
+}
+
+#[test]
 fn missing_root_fails_its_scan() {
     let mut setup = setup(&[]);
     let root = setup.root.path().to_owned();
