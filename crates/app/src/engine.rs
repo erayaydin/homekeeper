@@ -6,11 +6,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
+use homekeeper_core::batch::messages;
 use homekeeper_core::daemon::{Control, Daemon, DaemonError, Event};
+use homekeeper_core::pending::PendingItem;
 use homekeeper_core::store::{Store, StoreError};
 use homekeeper_core::watch::FolderWatcher;
 use tauri::menu::MenuItem;
 use tauri::{AppHandle, Manager, Wry};
+use tauri_plugin_notification::NotificationExt;
 
 use crate::status::{Mode, Snapshot};
 
@@ -94,7 +97,6 @@ impl Engine {
             pending,
             paused: pause.is_some(),
         };
-        eprintln!("status: {}", snapshot.line());
         let _ = self.status_item.set_text(snapshot.line());
     }
 
@@ -137,6 +139,7 @@ fn run(app: AppHandle) {
             &mut |event| {
                 match event {
                     Event::Started { .. } => engine.set_mode(Mode::Running),
+                    Event::Notify(items) => notify(&app, &engine.home, &items),
                     Event::Warning(message) => eprintln!("warning: {message}"),
                     _ => {}
                 }
@@ -153,6 +156,16 @@ fn run(app: AppHandle) {
         }
         engine.refresh(&app);
     });
+}
+
+/// Shows one notification per watched folder for `items`.
+fn notify(app: &AppHandle, home: &Path, items: &[PendingItem]) {
+    for (title, body) in messages(items, Some(home)) {
+        let shown = app.notification().builder().title(title).body(body).show();
+        if let Err(error) = shown {
+            eprintln!("warning: cannot show notifications: {error}");
+        }
+    }
 }
 
 /// Watches the config and state folders, so the status line follows the

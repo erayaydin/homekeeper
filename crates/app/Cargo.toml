@@ -12,4 +12,5 @@ tauri-build.workspace = true
 [dependencies]
 homekeeper-core.workspace = true
 tauri = { workspace = true, features = ["tray-icon"] }
+tauri-plugin-notification.workspace = true
 tauri-plugin-single-instance.workspace = true
