@@ -2,6 +2,7 @@
   "name": "homekeeper",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "Catches the litterbugs dumping junk in your home folder.",
   "scripts": {
     "changeset": "changeset",
