@@ -2,6 +2,13 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
+  import { toast } from "svelte-sonner";
+
+  import ConfirmButton from "$lib/components/confirm-button.svelte";
+  import { Badge } from "$lib/components/ui/badge/index.js";
+  import { Button } from "$lib/components/ui/button/index.js";
+  import { Label } from "$lib/components/ui/label/index.js";
+  import { Switch } from "$lib/components/ui/switch/index.js";
 
   type Folder = {
     root: string;
@@ -14,51 +21,30 @@
   let folders: Folder[] = $state([]);
   let loaded = $state(false);
   let busy = $state(false);
-  let error = $state("");
-  /** The action that asks for a second click, as `action:root`. */
-  let confirming = $state("");
 
   async function load() {
     try {
       folders = await invoke<Folder[]>("folders");
-      error = "";
     } catch (failure) {
-      error = String(failure);
+      toast.error(String(failure));
     }
     loaded = true;
   }
 
-  async function act(command: string, args: Record<string, unknown> = {}) {
+  async function act(command: string, args: Record<string, unknown>, done?: string) {
     busy = true;
     try {
       await invoke(command, args);
+      if (done) toast.success(done);
       await load();
     } catch (failure) {
-      error = String(failure);
+      toast.error(String(failure));
     } finally {
       busy = false;
     }
   }
 
-  /** Runs `command` on the second click within three seconds. */
-  function confirmThen(command: string, folder: Folder) {
-    const id = `${command}:${folder.root}`;
-    if (confirming !== id) {
-      confirming = id;
-      setTimeout(() => {
-        if (confirming === id) confirming = "";
-      }, 3000);
-      return;
-    }
-    confirming = "";
-    act(command, { root: folder.root });
-  }
-
-  const asking = (command: string, folder: Folder) =>
-    confirming === `${command}:${folder.root}`;
-
-  const plural = (count: number, word: string) =>
-    `${count} ${word}${count === 1 ? "" : "s"}`;
+  const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
   onMount(() => {
     load();
@@ -69,93 +55,72 @@
   });
 </script>
 
-<div>
-  <header>
-    <h2>Folders</h2>
-    <button onclick={() => act("add_folder", { recursive: false })} disabled={busy}>
+<section class="space-y-6">
+  <header class="flex items-start justify-between gap-4">
+    <div>
+      <h2 class="text-lg font-semibold">Folders</h2>
+      <p class="text-muted-foreground text-sm">
+        Watched folders. Only direct children are checked, unless a folder is recursive.
+      </p>
+    </div>
+    <Button onclick={() => act("add_folder", { recursive: false })} disabled={busy}>
       Add folder…
-    </button>
+    </Button>
   </header>
-  <p class="hint">
-    Watched folders. Only direct children are checked, unless a folder is recursive.
-  </p>
 
-  {#if error}
-    <p class="error">{error}</p>
-  {:else if loaded && folders.length === 0}
-    <p class="empty">No folders watched yet.</p>
+  {#if loaded && folders.length === 0}
+    <p class="text-muted-foreground text-sm">No folders watched yet.</p>
   {/if}
 
   {#if folders.length > 0}
-    <ul class="list">
-      {#each folders as folder (folder.root)}
-        <li>
-          <div class="about">
-            <span class="name">{folder.rootShown}</span>
-            <small>
-              {plural(folder.rules, "rule")} ·
-              {folder.baseline === null ? "no baseline" : `baseline of ${folder.baseline}`}
-            </small>
+    <ul class="divide-y rounded-lg border">
+      {#each folders as folder, index (folder.root)}
+        <li class="flex flex-wrap items-center justify-between gap-3 px-3 py-3">
+          <div class="space-y-1">
+            <p class="font-mono text-sm break-all">{folder.rootShown}</p>
+            <div class="flex gap-1">
+              <Badge variant="secondary">{plural(folder.rules, "rule")}</Badge>
+              {#if folder.baseline === null}
+                <Badge variant="destructive">no baseline</Badge>
+              {:else}
+                <Badge variant="secondary">baseline of {folder.baseline}</Badge>
+              {/if}
+            </div>
           </div>
-          <span class="actions">
-            <label>
-              <input
-                type="checkbox"
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="flex items-center gap-2">
+              <Switch
+                id={`recursive-${index}`}
                 checked={folder.recursive}
                 disabled={busy}
-                onchange={(event) =>
-                  act("set_folder_recursive", {
-                    root: folder.root,
-                    recursive: event.currentTarget.checked,
-                  })}
+                onCheckedChange={(recursive) =>
+                  act("set_folder_recursive", { root: folder.root, recursive })}
               />
-              Recursive
-            </label>
-            <button
-              class="quiet"
-              onclick={() => confirmThen("retake_baseline", folder)}
+              <Label for={`recursive-${index}`}>Recursive</Label>
+            </div>
+            <ConfirmButton
+              label="Take baseline again"
+              title={`Take the baseline of ${folder.rootShown} again?`}
+              description="Everything in the folder now is accepted, and stops being reported."
+              action="Take baseline"
               disabled={busy}
-              title="Accept everything in the folder now"
-            >
-              {asking("retake_baseline", folder) ? "Sure?" : "Take baseline again"}
-            </button>
-            <button
-              class="quiet danger"
-              onclick={() => confirmThen("remove_folder", folder)}
+              onconfirm={() =>
+                act("retake_baseline", { root: folder.root }, `Took the baseline of ${folder.rootShown}`)}
+            />
+            <ConfirmButton
+              label="Remove"
+              variant="ghost"
+              title={`Stop watching ${folder.rootShown}?`}
+              description="The folder stays as it is; Homekeeper stops watching it and deletes its baseline."
+              action="Stop watching"
+              destructive
               disabled={busy}
-            >
-              {asking("remove_folder", folder) ? "Sure?" : "Remove"}
-            </button>
-          </span>
+              onconfirm={() =>
+                act("remove_folder", { root: folder.root }, `Stopped watching ${folder.rootShown}`)}
+            />
+          </div>
         </li>
       {/each}
     </ul>
   {/if}
-</div>
-
-<style>
-  .about {
-    display: flex;
-    flex-direction: column;
-    gap: 0.125rem;
-  }
-
-  .about small {
-    color: var(--muted);
-  }
-
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 0.5rem;
-  }
-
-  label {
-    display: flex;
-    align-items: center;
-    gap: 0.25rem;
-    color: var(--muted);
-  }
-</style>
+</section>
