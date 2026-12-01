@@ -1,8 +1,19 @@
+/// Prints a line to stdout, like `say!`, but exits quietly when the reader
+/// went away, such as `head` after its first line: with 141, the code a Unix
+/// tool gets from SIGPIPE, so scripts can still tell the output was cut short.
+macro_rules! say {
+    ($($arg:tt)*) => {
+        $crate::say_line(format_args!($($arg)*))
+    };
+}
+
 mod alert;
 mod daemon;
 mod service;
 mod watch;
 
+use std::fmt;
+use std::io::{self, Write};
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::process::ExitCode;
 
@@ -155,6 +166,28 @@ enum Command {
 const FOUND: u8 = 1;
 /// Something went wrong.
 pub(crate) const FAILED: u8 = 2;
+
+/// Exit code after a closed stdout: 128 + SIGPIPE.
+const CLOSED_OUTPUT: i32 = 141;
+
+/// What `say!` runs.
+pub(crate) fn say_line(line: fmt::Arguments) {
+    let mut stdout = io::stdout().lock();
+    let written = stdout
+        .write_fmt(line)
+        .and_then(|()| stdout.write_all(b"\n"))
+        .and_then(|()| stdout.flush());
+    match written {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
+            std::process::exit(CLOSED_OUTPUT)
+        }
+        Err(error) => {
+            eprintln!("error: cannot write the output: {error}");
+            std::process::exit(i32::from(FAILED));
+        }
+    }
+}
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -394,17 +427,17 @@ fn status(store: &Store) -> Result<u8, String> {
         Some(None) => "running".to_owned(),
         None => "not running".to_owned(),
     };
-    println!("daemon   {daemon}");
+    say!("daemon   {daemon}");
     let paused = store
         .load_pause()
         .map_err(|error| error.to_string())?
         .as_ref()
         .and_then(describe)
         .unwrap_or_else(|| "no".to_owned());
-    println!("paused   {paused}");
+    say!("paused   {paused}");
     let roots = load_roots(store)?;
-    println!("folders  {}", roots.len());
-    println!("pending  {}", still_pending(store, &roots)?.len());
+    say!("folders  {}", roots.len());
+    say!("pending  {}", still_pending(store, &roots)?.len());
     Ok(0)
 }
 
@@ -412,7 +445,7 @@ fn pending(store: &Store) -> Result<u8, String> {
     let roots = load_roots(store)?;
     let pending = still_pending(store, &roots)?;
     for item in &pending {
-        println!("{}", show(&item.root.join(&item.path), item.is_dir));
+        say!("{}", show(&item.root.join(&item.path), item.is_dir));
     }
     eprintln!(
         "{} pending",
@@ -528,7 +561,7 @@ fn check(store: &Store) -> Result<u8, String> {
             eprintln!("warning: {error}");
         }
         for entry in &result.new {
-            println!("{}", show(&root.path.join(&entry.path), entry.is_dir));
+            say!("{}", show(&root.path.join(&entry.path), entry.is_dir));
         }
         new += result.new.len();
     }

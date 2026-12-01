@@ -96,7 +96,7 @@ fn list(store: &Store) -> Result<u8, String> {
         } else {
             "no baseline".to_owned()
         };
-        println!(
+        say!(
             "{}\t{}\t{rules} {}\t{baseline}",
             root.root.path.display(),
             if root.root.recursive {

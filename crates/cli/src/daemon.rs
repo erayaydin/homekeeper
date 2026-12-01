@@ -29,7 +29,7 @@ fn print(event: Event, notifications: bool, home: &Path) {
             }
             eprintln!("watching {}", folders(watching));
         }
-        Event::New(item) => println!("{}", line(&item)),
+        Event::New(item) => say!("{}", line(&item)),
         Event::Paused(pause) => {
             if let Some(pause) = describe(&pause) {
                 eprintln!("alerts paused {pause}");
@@ -45,7 +45,7 @@ fn print(event: Event, notifications: bool, home: &Path) {
                 }
             );
             for item in &held {
-                println!("{}", line(item));
+                say!("{}", line(item));
             }
         }
         Event::Reloaded { watching } => eprintln!("reloaded; watching {}", folders(watching)),

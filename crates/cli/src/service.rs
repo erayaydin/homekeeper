@@ -65,10 +65,10 @@ pub fn run(action: Action, store: &Store, daemon_args: &[String]) -> Result<u8, 
     match action {
         Action::Install { dry_run: true } => {
             if let Some((path, text)) = &plan.file {
-                println!("# {}\n{text}", path.display());
+                say!("# {}\n{text}", path.display());
             }
             for command in &plan.install {
-                println!("$ {}", command.join(" "));
+                say!("$ {}", command.join(" "));
             }
             Ok(0)
         }
