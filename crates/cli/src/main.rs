@@ -1,3 +1,5 @@
+mod daemon;
+
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::process::ExitCode;
 
@@ -46,6 +48,13 @@ enum Command {
         watch: Vec<PathBuf>,
     },
 
+    /// Watch the folders and print each new entry as it appears.
+    ///
+    /// Scans every folder once at start, then prints new entries in the same
+    /// format as `check`, after they have existed for `settle_ms`. Runs until
+    /// stopped.
+    Daemon,
+
     /// Take the baseline again, accepting everything in the folder now.
     Baseline {
         /// Watched folders to take it for [default: all]
@@ -83,9 +92,20 @@ fn run(cli: Cli) -> Result<u8, String> {
     };
     match cli.command {
         Command::Check => check(&store),
+        Command::Daemon => daemon::run(&store),
         Command::Init { watch } => init(&store, &watch),
         Command::Baseline { roots } => baseline(&store, &roots),
     }
+}
+
+/// How an entry is printed: its path, with a trailing separator for a folder.
+fn show(path: &Path, is_dir: bool) -> String {
+    let separator = if is_dir {
+        MAIN_SEPARATOR.to_string()
+    } else {
+        String::new()
+    };
+    format!("{}{separator}", path.display())
 }
 
 fn home() -> Result<PathBuf, String> {
@@ -240,12 +260,7 @@ fn check(store: &Store) -> Result<u8, String> {
             eprintln!("warning: {error}");
         }
         for entry in &result.new {
-            let separator = if entry.is_dir {
-                MAIN_SEPARATOR.to_string()
-            } else {
-                String::new()
-            };
-            println!("{}{separator}", root.path.join(&entry.path).display());
+            println!("{}", show(&root.path.join(&entry.path), entry.is_dir));
         }
         new += result.new.len();
     }

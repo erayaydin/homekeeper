@@ -20,6 +20,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::Deserialize;
 
@@ -32,7 +33,13 @@ pub struct Config {
     pub allow: Vec<String>,
     /// The folders to watch, in the order the file lists them.
     pub roots: Vec<Root>,
+    /// How long a new entry must exist before it is reported, so files that
+    /// programs create and delete right away are not.
+    pub settle: Duration,
 }
+
+/// The default of `settle_ms`.
+pub const DEFAULT_SETTLE: Duration = Duration::from_secs(3);
 
 /// A watched folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,6 +86,10 @@ impl Config {
         Ok(Self {
             allow: raw.global.allow,
             roots,
+            settle: raw
+                .global
+                .settle_ms
+                .map_or(DEFAULT_SETTLE, Duration::from_millis),
         })
     }
 }
@@ -131,6 +142,9 @@ pub fn template(roots: &[String], allow: &[&str]) -> String {
 #   allow = [\".cache\", \"*.log\", \"/Downloads/**/*.part\"]
 
 [global]
+# How long a new entry must exist before it is reported, in milliseconds.
+# settle_ms = 3000
+
 # Allowed in every watched folder.
 ",
     );
@@ -155,6 +169,7 @@ struct RawConfig {
 struct RawGlobal {
     #[serde(default)]
     allow: Vec<String>,
+    settle_ms: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -188,6 +203,7 @@ mod tests {
         let config = parse("").unwrap();
         assert!(config.allow.is_empty());
         assert!(config.roots.is_empty());
+        assert_eq!(config.settle, DEFAULT_SETTLE);
     }
 
     #[test]
@@ -238,6 +254,12 @@ mod tests {
     fn rejects_invalid_watch_path() {
         let error = parse("[[watch]]\npath = \"Documents\"\n").unwrap_err();
         assert!(matches!(error, ConfigError::Path(ExpandError::Relative(_))));
+    }
+
+    #[test]
+    fn reads_settle_delay() {
+        let config = parse("[global]\nsettle_ms = 250\n").unwrap();
+        assert_eq!(config.settle, Duration::from_millis(250));
     }
 
     #[test]

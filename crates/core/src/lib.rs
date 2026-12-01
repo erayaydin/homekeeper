@@ -4,6 +4,7 @@ pub mod allow;
 pub mod baseline;
 pub mod check;
 pub mod config;
+pub mod engine;
 pub mod expand;
 pub mod roots;
 pub mod scan;

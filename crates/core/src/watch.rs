@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use notify::event::{ModifyKind, RenameMode};
+use notify::event::ModifyKind;
 use notify::{Config, Event, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode};
 
 use crate::roots::Roots;
@@ -11,9 +11,9 @@ use crate::roots::Roots;
 /// What the OS reported, reduced to what Homekeeper needs.
 #[derive(Debug)]
 pub enum Signal {
-    /// Something may have appeared at this path: it was created or moved in.
-    /// It may be gone again by the time the signal is handled.
-    Appeared(PathBuf),
+    /// Something changed at this path: it was created, moved in, moved out
+    /// or removed. Whether it exists now tells which.
+    Changed(PathBuf),
     /// The OS lost events, so the reported changes can no longer be trusted;
     /// scan again. `Some` when the OS says which folder.
     Rescan(Option<PathBuf>),
@@ -31,15 +31,12 @@ pub fn signals(event: notify::Result<Event>) -> Vec<Signal> {
         return vec![Signal::Rescan(event.paths.into_iter().next())];
     }
     let paths = match event.kind {
-        EventKind::Create(_)
-        | EventKind::Modify(ModifyKind::Name(RenameMode::To | RenameMode::Any)) => event.paths,
-        // The old path, then the new one.
-        EventKind::Modify(ModifyKind::Name(RenameMode::Both)) => {
-            event.paths.into_iter().skip(1).collect()
+        EventKind::Create(_) | EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_)) => {
+            event.paths
         }
         _ => Vec::new(),
     };
-    paths.into_iter().map(Signal::Appeared).collect()
+    paths.into_iter().map(Signal::Changed).collect()
 }
 
 /// A root that could not be watched.
@@ -67,7 +64,9 @@ impl Watcher {
     ) -> Result<(Self, Vec<WatchError>), notify::Error> {
         let config = Config::default()
             .with_follow_symlinks(false)
-            .with_event_kinds(EventKindMask::CREATE | EventKindMask::MODIFY_NAME);
+            .with_event_kinds(
+                EventKindMask::CREATE | EventKindMask::REMOVE | EventKindMask::MODIFY_NAME,
+            );
         let mut watcher = <RecommendedWatcher as notify::Watcher>::new(
             move |event| signals(event).into_iter().for_each(&mut send),
             config,
@@ -92,7 +91,7 @@ impl Watcher {
 
 #[cfg(test)]
 mod tests {
-    use notify::event::{CreateKind, Flag, ModifyKind, RemoveKind};
+    use notify::event::{CreateKind, Flag, ModifyKind, RemoveKind, RenameMode};
 
     use super::*;
 
@@ -102,47 +101,45 @@ mod tests {
             .fold(Event::new(kind), |event, path| event.add_path(path.into()))
     }
 
-    fn appeared(event: Event) -> Vec<PathBuf> {
+    fn changed(event: Event) -> Vec<PathBuf> {
         signals(Ok(event))
             .into_iter()
             .map(|signal| match signal {
-                Signal::Appeared(path) => path,
+                Signal::Changed(path) => path,
                 other => panic!("{other:?}"),
             })
             .collect()
     }
 
     #[test]
-    fn create_appears() {
+    fn create_and_remove_change() {
         assert_eq!(
-            appeared(event(EventKind::Create(CreateKind::File), &["a"])),
+            changed(event(EventKind::Create(CreateKind::File), &["a"])),
+            [PathBuf::from("a")]
+        );
+        assert_eq!(
+            changed(event(EventKind::Remove(RemoveKind::File), &["a"])),
             [PathBuf::from("a")]
         );
     }
 
     #[test]
-    fn rename_target_appears() {
-        let to = EventKind::Modify(ModifyKind::Name(RenameMode::To));
-        assert_eq!(appeared(event(to, &["new"])), [PathBuf::from("new")]);
+    fn rename_changes_both_paths() {
+        for mode in [RenameMode::To, RenameMode::From, RenameMode::Any] {
+            let kind = EventKind::Modify(ModifyKind::Name(mode));
+            assert_eq!(changed(event(kind, &["x"])), [PathBuf::from("x")]);
+        }
         let both = EventKind::Modify(ModifyKind::Name(RenameMode::Both));
         assert_eq!(
-            appeared(event(both, &["old", "new"])),
-            [PathBuf::from("new")]
+            changed(event(both, &["old", "new"])),
+            [PathBuf::from("old"), PathBuf::from("new")]
         );
     }
 
     #[test]
-    fn rename_of_unknown_direction_may_appear() {
-        let any = EventKind::Modify(ModifyKind::Name(RenameMode::Any));
-        assert_eq!(appeared(event(any, &["x"])), [PathBuf::from("x")]);
-    }
-
-    #[test]
-    fn rename_source_and_removal_do_not_appear() {
-        let from = EventKind::Modify(ModifyKind::Name(RenameMode::From));
-        assert!(appeared(event(from, &["old"])).is_empty());
-        let remove = EventKind::Remove(RemoveKind::File);
-        assert!(appeared(event(remove, &["gone"])).is_empty());
+    fn content_changes_do_not_count() {
+        let data = EventKind::Modify(ModifyKind::Data(notify::event::DataChange::Any));
+        assert!(changed(event(data, &["a"])).is_empty());
     }
 
     #[test]

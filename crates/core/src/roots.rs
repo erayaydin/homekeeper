@@ -77,8 +77,8 @@ impl Roots {
     /// are checked too; the first entry that is neither is the new one. So a
     /// path inside a new folder makes the folder new, not the path.
     pub fn classify(&self, path: &Path, is_dir: bool) -> Option<NewItem> {
-        let (index, root) = self.root_of(path)?;
-        let relative = path.strip_prefix(&root.watch_path).ok()?;
+        let (index, relative) = self.locate(path)?;
+        let root = &self.roots[index];
         let parts: Vec<_> = relative.iter().collect();
         let mut prefix = PathBuf::new();
         for (depth, part) in parts.iter().enumerate() {
@@ -100,6 +100,33 @@ impl Roots {
             }
         }
         None
+    }
+
+    /// The root `path`, a real path, belongs to, and the path relative to it.
+    /// `None` when `path` is outside every root or is a root itself.
+    pub fn locate(&self, path: &Path) -> Option<(usize, PathBuf)> {
+        let (index, root) = self.root_of(path)?;
+        let relative = path.strip_prefix(&root.watch_path).ok()?;
+        Some((index, relative.to_owned()))
+    }
+
+    /// The real paths of every root but the one at `index`, so a walk of it
+    /// skips the ones nested in it.
+    pub fn other_watch_paths(&self, index: usize) -> Vec<PathBuf> {
+        self.roots
+            .iter()
+            .enumerate()
+            .filter(|(other, _)| *other != index)
+            .map(|(_, root)| root.watch_path.clone())
+            .collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.roots.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.roots.is_empty()
     }
 
     /// The deepest root strictly containing `path`. `None` when `path` is

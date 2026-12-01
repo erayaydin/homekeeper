@@ -57,14 +57,14 @@ impl Setup {
     }
 }
 
-/// Waits until every path in `expected` has appeared, or fails after a while.
+/// Waits until every path in `expected` has changed, or fails after a while.
 fn wait_for(receiver: &mpsc::Receiver<Signal>, expected: &[PathBuf]) {
     let mut missing: HashSet<&Path> = expected.iter().map(PathBuf::as_path).collect();
     let deadline = Instant::now() + Duration::from_secs(10);
     while !missing.is_empty() {
         let left = deadline.saturating_duration_since(Instant::now());
         match receiver.recv_timeout(left) {
-            Ok(Signal::Appeared(path)) => {
+            Ok(Signal::Changed(path)) => {
                 missing.remove(path.as_path());
             }
             Ok(_) => {}
@@ -108,6 +108,15 @@ fn recursive_reports_inside_new_folders() {
     std::thread::sleep(Duration::from_millis(500));
     fs::write(setup.root.path().join("a").join("b"), "").unwrap();
     wait_for(&receiver, &[setup.reported("a"), setup.reported("a/b")]);
+}
+
+#[test]
+fn reports_removed_entry() {
+    let setup = Setup::new(false);
+    fs::write(setup.root.path().join("doomed"), "").unwrap();
+    let (_watcher, receiver) = setup.start();
+    fs::remove_file(setup.root.path().join("doomed")).unwrap();
+    wait_for(&receiver, &[setup.reported("doomed")]);
 }
 
 #[test]
