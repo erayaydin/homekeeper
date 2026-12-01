@@ -8,6 +8,7 @@ pub mod config;
 pub mod edit;
 pub mod engine;
 pub mod expand;
+pub mod pause;
 pub mod pending;
 pub mod roots;
 pub mod scan;

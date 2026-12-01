@@ -105,6 +105,13 @@ impl Daemon {
         }
     }
 
+    /// Asserts that nothing new is printed for a while.
+    fn assert_quiet(&self, wait: Duration) {
+        if let Ok(line) = self.stdout.recv_timeout(wait) {
+            panic!("printed {line:?}");
+        }
+    }
+
     fn stop(self) {
         drop(self);
     }
@@ -287,4 +294,45 @@ fn status_shows_running_daemon() {
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.starts_with("daemon   running"), "{stdout}");
     assert!(stdout.ends_with("pending  1\n"), "{stdout}");
+}
+
+#[test]
+fn holds_back_new_entries_while_paused() {
+    let folders = Folders::new(&[]);
+    let daemon = Daemon::start(&folders);
+    let paused = folders.homekeeper(&["pause"]).output().unwrap();
+    assert_eq!(paused.status.code(), Some(0));
+    daemon.wait_stderr("alerts paused");
+    fs::write(folders.root.path().join(".junk"), "").unwrap();
+    daemon.assert_quiet(Duration::from_millis(1000));
+    let resumed = folders.homekeeper(&["resume"]).output().unwrap();
+    assert_eq!(resumed.status.code(), Some(0));
+    daemon.wait_stderr("resumed; 1 new while paused");
+    assert_eq!(daemon.next_line(), folders.path(".junk"));
+}
+
+#[test]
+fn timed_pause_ends_by_itself() {
+    let folders = Folders::new(&[]);
+    let daemon = Daemon::start(&folders);
+    folders.homekeeper(&["pause", "2s"]).output().unwrap();
+    daemon.wait_stderr("alerts paused");
+    fs::write(folders.root.path().join(".junk"), "").unwrap();
+    daemon.assert_quiet(Duration::from_millis(500));
+    daemon.wait_stderr("resumed; 1 new while paused");
+    assert_eq!(daemon.next_line(), folders.path(".junk"));
+}
+
+#[test]
+fn entry_removed_during_pause_is_not_reported_after() {
+    let folders = Folders::new(&[]);
+    let daemon = Daemon::start(&folders);
+    folders.homekeeper(&["pause"]).output().unwrap();
+    daemon.wait_stderr("alerts paused");
+    fs::write(folders.root.path().join(".swap"), "").unwrap();
+    thread::sleep(Duration::from_millis(1000));
+    fs::remove_file(folders.root.path().join(".swap")).unwrap();
+    thread::sleep(Duration::from_millis(1000));
+    folders.homekeeper(&["resume"]).output().unwrap();
+    daemon.wait_stderr("resumed; nothing new while paused");
 }

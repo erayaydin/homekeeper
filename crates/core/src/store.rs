@@ -8,6 +8,7 @@
 //!   pending.json
 //!   lock                 held while the config or baselines are rewritten
 //!   daemon.lock          held by the running daemon, holding its PID
+//!   paused               while alerts are paused
 //! ```
 
 use std::ffi::OsString;
@@ -18,6 +19,7 @@ use std::path::{Path, PathBuf};
 use crate::allow::Case;
 use crate::baseline::{Baseline, BaselineError};
 use crate::config::{Config, ConfigError};
+use crate::pause::Pause;
 use crate::pending::{Pending, PendingError};
 
 #[derive(Debug, thiserror::Error)]
@@ -42,6 +44,8 @@ pub enum StoreError {
     },
     #[error("another daemon is running{}", .pid.map(|pid| format!(" (pid {pid})")).unwrap_or_default())]
     DaemonRunning { pid: Option<u32> },
+    #[error("{} is not a valid pause", .0.display())]
+    InvalidPause(PathBuf),
     #[error("no config at {}; run `homekeeper init` to create one", .0.display())]
     NoConfig(PathBuf),
     #[error("{}: {source}", path.display())]
@@ -238,6 +242,39 @@ impl Store {
         file.set_len(0).map_err(lock)?;
         writeln!(file, "{}", std::process::id()).map_err(lock)?;
         Ok(DaemonLock { _file: file })
+    }
+
+    pub fn pause_path(&self) -> PathBuf {
+        self.state_dir.join("paused")
+    }
+
+    /// The saved pause, or `None` when alerts are not paused. A pause that
+    /// has ended is still returned; check [`Pause::active`].
+    pub fn load_pause(&self) -> Result<Option<Pause>, StoreError> {
+        let path = self.pause_path();
+        match fs::read_to_string(&path) {
+            Ok(text) => Pause::parse(&text)
+                .map(Some)
+                .ok_or(StoreError::InvalidPause(path)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(source) => Err(StoreError::Read { path, source }),
+        }
+    }
+
+    pub fn save_pause(&self, pause: &Pause) -> Result<(), StoreError> {
+        let path = self.pause_path();
+        replace_file(&path, pause.to_text().as_bytes())
+            .map_err(|source| StoreError::Write { path, source })
+    }
+
+    /// Ends the pause. Returns whether there was one.
+    pub fn clear_pause(&self) -> Result<bool, StoreError> {
+        let path = self.pause_path();
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(source) => Err(StoreError::Write { path, source }),
+        }
     }
 
     pub fn pending_path(&self) -> PathBuf {

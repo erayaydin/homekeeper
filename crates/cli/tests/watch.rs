@@ -126,6 +126,6 @@ fn status_without_daemon() {
     setup.run(&["watch", "add", folder.path().to_str().unwrap()]);
     assert_eq!(
         setup.stdout(&["status"]),
-        "daemon   not running\nfolders  1\npending  0\n"
+        "daemon   not running\npaused   no\nfolders  1\npending  0\n"
     );
 }

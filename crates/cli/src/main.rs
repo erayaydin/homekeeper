@@ -13,6 +13,7 @@ use homekeeper_core::config::{
 };
 use homekeeper_core::edit::{Scope, allow};
 use homekeeper_core::expand::expand;
+use homekeeper_core::pause::{Pause, format_duration, parse_duration};
 use homekeeper_core::pending::PendingItem;
 use homekeeper_core::roots::Roots;
 use homekeeper_core::scan::Problems;
@@ -111,6 +112,17 @@ enum Command {
     /// entries there are.
     Status,
 
+    /// Pause alerts. The daemon keeps tracking, and reports what appeared
+    /// once the pause ends.
+    Pause {
+        /// How long, such as `30m`, `2h` or `1h30m` [default: until `resume`]
+        #[arg(value_parser = duration)]
+        duration: Option<std::time::Duration>,
+    },
+
+    /// End a pause.
+    Resume,
+
     /// Take the baseline again, accepting everything in the folder now.
     Baseline {
         /// Watched folders to take it for [default: all]
@@ -154,6 +166,8 @@ fn run(cli: Cli) -> Result<u8, String> {
         Command::Allow { rules, root, .. } => allow_rules(&store, &rules, root.as_deref()),
         Command::Watch { action } => watch::run(&store, action),
         Command::Status => status(&store),
+        Command::Pause { duration } => pause(&store, duration),
+        Command::Resume => resume(&store),
         Command::Init { watch } => init(&store, &watch),
         Command::Baseline { roots } => baseline(&store, &roots),
     }
@@ -323,6 +337,46 @@ fn still_pending(store: &Store, roots: &Roots) -> Result<Vec<PendingItem>, Strin
         .collect())
 }
 
+fn duration(text: &str) -> Result<std::time::Duration, String> {
+    parse_duration(text)
+        .ok_or_else(|| format!("{text:?} is not a duration; write e.g. 90s, 30m, 2h, 1d or 1h30m"))
+}
+
+/// How a pause reads for people, or `None` when it has ended.
+fn describe(pause: &Pause) -> Option<String> {
+    let now = std::time::SystemTime::now();
+    if !pause.active(now) {
+        return None;
+    }
+    Some(match pause.remaining(now) {
+        Some(left) => format!("for another {}", format_duration(left)),
+        None => "until `homekeeper resume`".to_owned(),
+    })
+}
+
+fn pause(store: &Store, duration: Option<std::time::Duration>) -> Result<u8, String> {
+    let pause = Pause::starting(std::time::SystemTime::now(), duration);
+    store
+        .save_pause(&pause)
+        .map_err(|error| error.to_string())?;
+    eprintln!(
+        "paused {}",
+        describe(&pause).unwrap_or_else(|| "for no time".to_owned())
+    );
+    Ok(0)
+}
+
+fn resume(store: &Store) -> Result<u8, String> {
+    let was = store.load_pause().ok().flatten();
+    store.clear_pause().map_err(|error| error.to_string())?;
+    if was.as_ref().and_then(describe).is_some() {
+        eprintln!("resumed");
+    } else {
+        eprintln!("alerts were not paused");
+    }
+    Ok(0)
+}
+
 fn status(store: &Store) -> Result<u8, String> {
     let daemon = match store.daemon_running().map_err(|error| error.to_string())? {
         Some(Some(pid)) => format!("running (pid {pid})"),
@@ -330,6 +384,13 @@ fn status(store: &Store) -> Result<u8, String> {
         None => "not running".to_owned(),
     };
     println!("daemon   {daemon}");
+    let paused = store
+        .load_pause()
+        .map_err(|error| error.to_string())?
+        .as_ref()
+        .and_then(describe)
+        .unwrap_or_else(|| "no".to_owned());
+    println!("paused   {paused}");
     let roots = load_roots(store)?;
     println!("folders  {}", roots.len());
     println!("pending  {}", still_pending(store, &roots)?.len());

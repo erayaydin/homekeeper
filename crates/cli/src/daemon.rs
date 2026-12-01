@@ -4,11 +4,13 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use homekeeper_core::allow::Case;
 use homekeeper_core::config::Config;
 use homekeeper_core::engine::{Engine, Notice};
+use homekeeper_core::pause::Pause;
+use homekeeper_core::pending::PendingItem;
 use homekeeper_core::roots::Roots;
 use homekeeper_core::store::Store;
 use homekeeper_core::watch::{FolderWatcher, Signal, Watcher};
@@ -24,6 +26,8 @@ enum Message {
     Signal(Signal),
     /// The config or a baseline changed.
     FilesChanged,
+    /// Alerts were paused or resumed.
+    PauseChanged,
 }
 
 pub fn run(store: &Store) -> Result<u8, String> {
@@ -40,8 +44,12 @@ pub fn run(store: &Store) -> Result<u8, String> {
 
     let pending = store.load_pending().map_err(|error| error.to_string())?;
     let mut engine = Engine::new(roots, config.settle, pending);
+    let mut output = Output::new(load_pause(store));
+    if let Some(pause) = output.paused() {
+        eprintln!("alerts are paused {pause}");
+    }
     let found = engine.scan_all();
-    print(&engine, found);
+    output.report(&engine, found);
     save(store, &mut engine);
     if !engine.pending().is_empty() {
         eprintln!(
@@ -53,7 +61,10 @@ pub fn run(store: &Store) -> Result<u8, String> {
 
     let mut reload_at: Option<Instant> = None;
     loop {
-        let due = [engine.next_due(), reload_at].into_iter().flatten().min();
+        let due = [engine.next_due(), reload_at, output.pause_ends()]
+            .into_iter()
+            .flatten()
+            .min();
         let received = match due {
             Some(due) => messages.recv_timeout(due.saturating_duration_since(Instant::now())),
             None => messages.recv().map_err(|_| RecvTimeoutError::Disconnected),
@@ -61,9 +72,15 @@ pub fn run(store: &Store) -> Result<u8, String> {
         match received {
             Ok(Message::Signal(signal)) => {
                 let notices = engine.signal(signal, Instant::now());
-                print(&engine, notices);
+                output.report(&engine, notices);
             }
             Ok(Message::FilesChanged) => reload_at = Some(Instant::now() + RELOAD_DELAY),
+            Ok(Message::PauseChanged) => {
+                output.set_pause(load_pause(store));
+                if let Some(pause) = output.paused() {
+                    eprintln!("alerts paused {pause}");
+                }
+            }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return Err("the watcher stopped".into()),
         }
@@ -78,7 +95,7 @@ pub fn run(store: &Store) -> Result<u8, String> {
                         Err(error) => eprintln!("warning: {error}"),
                     }
                     let notices = engine.replace_roots(roots, config.settle);
-                    print(&engine, notices);
+                    output.report(&engine, notices);
                     save(store, &mut engine);
                     eprintln!("reloaded; {}", watching(&engine, watcher.1));
                 }
@@ -86,8 +103,125 @@ pub fn run(store: &Store) -> Result<u8, String> {
             }
         }
         let settled = engine.settle_due(Instant::now(), kind);
-        print(&engine, settled);
+        output.report(&engine, settled);
+        output.catch_up(&engine);
         save(store, &mut engine);
+    }
+}
+
+/// The saved pause; an unreadable one counts as none, with a warning.
+fn load_pause(store: &Store) -> Option<Pause> {
+    store.load_pause().unwrap_or_else(|error| {
+        eprintln!("warning: {error}; alerts are not paused");
+        None
+    })
+}
+
+/// Prints notices, holding new entries back while alerts are paused.
+struct Output {
+    pause: Option<Pause>,
+    /// Whether alerts were paused at the last [`Output::catch_up`].
+    was_paused: bool,
+    /// New entries held back during the pause.
+    held: Vec<PendingItem>,
+}
+
+impl Output {
+    fn new(pause: Option<Pause>) -> Self {
+        let mut output = Self {
+            pause,
+            was_paused: false,
+            held: Vec::new(),
+        };
+        output.was_paused = output.is_paused();
+        output
+    }
+
+    /// How the pause reads, when alerts are paused now.
+    fn paused(&self) -> Option<String> {
+        self.pause.as_ref().and_then(crate::describe)
+    }
+
+    fn is_paused(&self) -> bool {
+        self.pause
+            .is_some_and(|pause| pause.active(SystemTime::now()))
+    }
+
+    /// When a timed pause ends, so the daemon wakes up for it.
+    fn pause_ends(&self) -> Option<Instant> {
+        if !self.is_paused() {
+            return None;
+        }
+        let left = self.pause?.remaining(SystemTime::now())?;
+        Some(Instant::now() + left)
+    }
+
+    fn set_pause(&mut self, pause: Option<Pause>) {
+        self.pause = pause;
+    }
+
+    fn report(&mut self, engine: &Engine, notices: Vec<Notice>) {
+        let paused = self.is_paused();
+        let mut stdout = std::io::stdout().lock();
+        for notice in notices {
+            match notice {
+                Notice::New(item) => {
+                    let Some(root) = engine.roots().get(item.root) else {
+                        continue;
+                    };
+                    let item = PendingItem {
+                        root: root.root.path.clone(),
+                        path: item.path,
+                        is_dir: item.is_dir,
+                    };
+                    if paused {
+                        self.held.push(item);
+                    } else {
+                        let _ =
+                            writeln!(stdout, "{}", show(&item.root.join(&item.path), item.is_dir));
+                    }
+                }
+                Notice::Unreadable(error) => eprintln!("warning: {error}"),
+                Notice::ScanFailed { root, error } => {
+                    let shown = engine
+                        .roots()
+                        .get(root)
+                        .map(|root| root.root.path.display().to_string())
+                        .unwrap_or_default();
+                    eprintln!("warning: cannot scan {shown}: {error}");
+                }
+                Notice::WatchFailed(error) => eprintln!("warning: {error}"),
+            }
+        }
+        let _ = stdout.flush();
+    }
+
+    /// When the pause has just ended, by `resume` or by running out, prints
+    /// the held entries that are still pending.
+    fn catch_up(&mut self, engine: &Engine) {
+        let paused = self.is_paused();
+        let ended = self.was_paused && !paused;
+        self.was_paused = paused;
+        if !ended {
+            return;
+        }
+        let held: Vec<PendingItem> = std::mem::take(&mut self.held)
+            .into_iter()
+            .filter(|item| engine.pending().contains(&item.root, &item.path))
+            .collect();
+        eprintln!(
+            "resumed; {} new while paused",
+            if held.is_empty() {
+                "nothing".to_owned()
+            } else {
+                held.len().to_string()
+            }
+        );
+        let mut stdout = std::io::stdout().lock();
+        for item in held {
+            let _ = writeln!(stdout, "{}", show(&item.root.join(&item.path), item.is_dir));
+        }
+        let _ = stdout.flush();
     }
 }
 
@@ -126,8 +260,8 @@ fn watching(engine: &Engine, failed: usize) -> String {
     )
 }
 
-/// Watches the config file and the baseline folder, so the daemon reloads
-/// when they change. A symlinked config is watched where it points too. When
+/// Watches the config file, the baseline folder and the pause file, so the
+/// daemon reloads or pauses when they change. A symlinked config is watched where it points too. When
 /// this fails, the daemon runs without reloading.
 fn watch_files(store: &Store, sender: Sender<Message>) -> Option<FolderWatcher> {
     let real = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
@@ -142,13 +276,24 @@ fn watch_files(store: &Store, sender: Sender<Message>) -> Option<FolderWatcher> 
             .expect("the config path has a file name"),
     );
     let config_target = fs::canonicalize(store.config_path()).ok();
-    let mut folders: Vec<PathBuf> = vec![config_dir, baselines.clone()];
+    let state_dir = real(store.state_dir());
+    let pause_file = state_dir.join(
+        store
+            .pause_path()
+            .file_name()
+            .expect("the pause path has a file name"),
+    );
+    let mut folders: Vec<PathBuf> = vec![config_dir, baselines.clone(), state_dir];
     if let Some(parent) = config_target.as_deref().and_then(Path::parent) {
         folders.push(parent.to_owned());
     }
     folders.sort();
     folders.dedup();
     let started = FolderWatcher::start(&folders, move |path| {
+        if path == pause_file {
+            let _ = sender.send(Message::PauseChanged);
+            return;
+        }
         let relevant = path == config_file
             || config_target.as_ref() == Some(&path)
             || path.parent() == Some(baselines.as_path());
@@ -188,32 +333,4 @@ fn kind(path: &Path) -> Option<bool> {
     fs::symlink_metadata(path)
         .ok()
         .map(|metadata| metadata.is_dir())
-}
-
-fn print(engine: &Engine, notices: Vec<Notice>) {
-    let mut stdout = std::io::stdout().lock();
-    for notice in notices {
-        match notice {
-            Notice::New(item) => {
-                if let Some(root) = engine.roots().get(item.root) {
-                    let _ = writeln!(
-                        stdout,
-                        "{}",
-                        show(&root.root.path.join(&item.path), item.is_dir)
-                    );
-                }
-            }
-            Notice::Unreadable(error) => eprintln!("warning: {error}"),
-            Notice::ScanFailed { root, error } => {
-                let shown = engine
-                    .roots()
-                    .get(root)
-                    .map(|root| root.root.path.display().to_string())
-                    .unwrap_or_default();
-                eprintln!("warning: cannot scan {shown}: {error}");
-            }
-            Notice::WatchFailed(error) => eprintln!("warning: {error}"),
-        }
-    }
-    let _ = stdout.flush();
 }
