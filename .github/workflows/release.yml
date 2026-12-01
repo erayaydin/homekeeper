@@ -101,8 +101,8 @@ jobs:
           TAURI_APP_PATH: ${{ github.workspace }}/crates/app
         with:
           releaseId: ${{ needs.draft.outputs.id }}
-          projectPath: ui
-          tauriScript: pnpm tauri
+          projectPath: .
+          tauriScript: pnpm --dir ui tauri
           args: ${{ matrix.tauri-args }}
           uploadUpdaterJson: false
       - name: Build and upload the CLI
