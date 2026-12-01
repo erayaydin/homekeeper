@@ -65,7 +65,7 @@ homekeeper service install    # watch in the background, from every login
 |---|---|
 | `init [--watch PATH]…` | Create the config and take the baseline of every watched folder |
 | `check` | List entries that neither the rules nor the baseline cover; exits 1 when there are any |
-| `daemon [--no-notifications]` | Watch and report new entries as they appear, until stopped |
+| `daemon [--no-notifications] [--log-file FILE]` | Watch and report new entries as they appear, until stopped |
 | `pending` | List entries reported and not yet decided on |
 | `accept PATH…` / `accept --pending` | Accept entries on this machine |
 | `allow RULE… --root PATH` / `--global` | Allow entries by rule, in the config |

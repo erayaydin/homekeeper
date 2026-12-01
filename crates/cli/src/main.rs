@@ -84,6 +84,10 @@ enum Command {
         /// Only print new entries; show no desktop notifications
         #[arg(long)]
         no_notifications: bool,
+        /// Write everything to this file, each line with the time, instead of
+        /// the terminal; set aside as FILE.1 once over 1 MiB
+        #[arg(long, value_name = "FILE")]
+        log_file: Option<PathBuf>,
     },
 
     /// List new entries that were reported and not yet decided on.
@@ -226,7 +230,10 @@ fn run(cli: Cli) -> Result<u8, String> {
     };
     match cli.command {
         Command::Check => check(&store),
-        Command::Daemon { no_notifications } => daemon::run(&store, !no_notifications),
+        Command::Daemon {
+            no_notifications,
+            log_file,
+        } => daemon::run(&store, !no_notifications, log_file.as_deref()),
         Command::Pending => pending(&store),
         Command::Accept { paths, pending } => accept_entries(&store, &paths, pending),
         Command::Allow { rules, root, .. } => allow_rules(&store, &rules, root.as_deref()),

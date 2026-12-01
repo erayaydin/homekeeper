@@ -58,7 +58,8 @@ pub fn run(action: Action, store: &Store, daemon_args: &[String]) -> Result<u8, 
     let exe = std::env::current_exe()
         .map_err(|error| format!("cannot find the homekeeper program: {error}"))?;
     let variables = Variables::of(store);
-    let plan = plan(&exe, daemon_args, &variables.passed)?;
+    let log = store.state_dir().join("daemon.log");
+    let plan = plan(&exe, daemon_args, &variables.passed, &log)?;
     if matches!(action, Action::Install { .. }) {
         variables.explain();
     }
@@ -230,8 +231,9 @@ fn dollars(names: &[String]) -> String {
 }
 
 /// The plan for this OS, for the program at `exe` run as `exe daemon
-/// <daemon_args>` with the variables `env`.
-fn plan(exe: &Path, daemon_args: &[String], env: &Env) -> Result<Plan, String> {
+/// <daemon_args>` with the variables `env`. On Windows, where the service has
+/// no console, the daemon writes to the log file `log`.
+fn plan(exe: &Path, daemon_args: &[String], env: &Env, log: &Path) -> Result<Plan, String> {
     let mut args = vec![exe.to_string_lossy().into_owned(), "daemon".to_owned()];
     args.extend(daemon_args.iter().cloned());
     if cfg!(target_os = "macos") {
@@ -239,7 +241,7 @@ fn plan(exe: &Path, daemon_args: &[String], env: &Env) -> Result<Plan, String> {
         let uid = uid()?;
         Ok(launchd_plan(&home, &uid, &args, env))
     } else if cfg!(windows) {
-        Ok(schtasks_plan(&args))
+        Ok(schtasks_plan(&args, log))
     } else {
         Ok(systemd_plan(&systemd_config_dir()?, &args, env))
     }
@@ -444,11 +446,14 @@ fn uid() -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-pub fn schtasks_plan(args: &[String]) -> Plan {
+pub fn schtasks_plan(args: &[String], log: &Path) -> Plan {
     // A console program started at logon opens a window; a headless
-    // console host runs it without one.
+    // console host runs it without one, and without anywhere to print, so
+    // the daemon writes to a log file.
+    let log_text = log.to_string_lossy().into_owned();
     let command: Vec<String> = std::iter::once("conhost.exe --headless".to_owned())
         .chain(args.iter().map(|arg| windows_quote(arg)))
+        .chain(["--log-file".to_owned(), windows_quote(&log_text)])
         .collect();
     let schtasks = |words: &[&str]| -> Cmd {
         std::iter::once("schtasks")
@@ -478,7 +483,7 @@ pub fn schtasks_plan(args: &[String]) -> Plan {
         start: vec![schtasks(&["/Run", "/TN", TITLE])],
         stop: vec![schtasks(&["/End", "/TN", TITLE])],
         status: schtasks(&["/Query", "/V", "/FO", "LIST", "/TN", TITLE]),
-        logs: None,
+        logs: Some(log_text),
     }
 }
 
@@ -611,14 +616,21 @@ WantedBy=default.target
 
     #[test]
     fn scheduled_task() {
-        let plan = schtasks_plan(&args(&[r"C:\Program Files\hk.exe", "daemon"]));
+        let plan = schtasks_plan(
+            &args(&[r"C:\Program Files\hk.exe", "daemon"]),
+            Path::new(r"C:\Users\me\AppData\Local\homekeeper\daemon.log"),
+        );
         assert_eq!(plan.file, None);
         let create = &plan.install[0];
         assert_eq!(create[0], "schtasks");
         assert_eq!(
             create.last().unwrap(),
-            r#"conhost.exe --headless "C:\Program Files\hk.exe" daemon"#
+            r#"conhost.exe --headless "C:\Program Files\hk.exe" daemon --log-file C:\Users\me\AppData\Local\homekeeper\daemon.log"#
         );
         assert!(create.contains(&"ONLOGON".to_owned()));
+        assert_eq!(
+            plan.logs.as_deref(),
+            Some(r"C:\Users\me\AppData\Local\homekeeper\daemon.log")
+        );
     }
 }
