@@ -118,6 +118,15 @@ fn tray(app: &AppHandle) -> tauri::Result<MenuItem<tauri::Wry>> {
             }
             _ => {}
         });
+    // macOS tints a black template image to suit light and dark menu bars;
+    // elsewhere the tray shows the app's own icon.
+    #[cfg(target_os = "macos")]
+    {
+        let template =
+            tauri::image::Image::from_bytes(include_bytes!("../icons/tray-template.png"))?;
+        tray = tray.icon(template).icon_as_template(true);
+    }
+    #[cfg(not(target_os = "macos"))]
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }

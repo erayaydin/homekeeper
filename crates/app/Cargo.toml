@@ -23,3 +23,7 @@ tauri-plugin-single-instance.workspace = true
 # Linux writes its autostart entry itself; see src/autostart.rs.
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 tauri-plugin-autostart.workspace = true
+
+# The menu bar icon on macOS is a PNG template image.
+[target.'cfg(target_os = "macos")'.dependencies]
+tauri = { workspace = true, features = ["image-png"] }
