@@ -109,7 +109,7 @@ static FAILED: AtomicBool = AtomicBool::new(false);
 fn show(summary: String, body: String) {
     std::thread::spawn(move || {
         let shown = notify_rust::Notification::new()
-            .appname("Homekeeper")
+            .appname(crate::TITLE)
             .summary(&summary)
             .body(&body)
             .show();

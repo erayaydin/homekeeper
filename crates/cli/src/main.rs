@@ -1,5 +1,6 @@
 mod alert;
 mod daemon;
+mod service;
 mod watch;
 
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
@@ -20,9 +21,15 @@ use homekeeper_core::roots::Roots;
 use homekeeper_core::scan::Problems;
 use homekeeper_core::store::Store;
 
+/// The program's name, for files, services and the command itself.
+pub(crate) const NAME: &str = "homekeeper";
+
+/// The program's name as people see it.
+pub(crate) const TITLE: &str = "Homekeeper";
+
 /// Watch folders in your home directory and get notified about new files.
 #[derive(Parser)]
-#[command(name = "homekeeper", version)]
+#[command(name = NAME, version)]
 struct Cli {
     /// Folder that holds config.toml [default: homekeeper in the OS config
     /// folder]
@@ -129,6 +136,15 @@ enum Command {
     /// End a pause.
     Resume,
 
+    /// Run the daemon as a user service, started at every login.
+    ///
+    /// Uses a systemd user unit on Linux, a LaunchAgent on macOS and a Task
+    /// Scheduler task on Windows.
+    Service {
+        #[command(subcommand)]
+        action: service::Action,
+    },
+
     /// Take the baseline again, accepting everything in the folder now.
     Baseline {
         /// Watched folders to take it for [default: all]
@@ -153,6 +169,18 @@ fn main() -> ExitCode {
 }
 
 fn run(cli: Cli) -> Result<u8, String> {
+    // Folders given here, the service passes on to its daemon.
+    let mut daemon_args = Vec::new();
+    for (flag, dir) in [
+        ("--config-dir", &cli.config_dir),
+        ("--state-dir", &cli.state_dir),
+    ] {
+        if let Some(dir) = dir {
+            let absolute = std::path::absolute(dir).map_err(|error| error.to_string())?;
+            daemon_args.push(flag.to_owned());
+            daemon_args.push(absolute.to_string_lossy().into_owned());
+        }
+    }
     let store = match (cli.config_dir, cli.state_dir) {
         (Some(config), Some(state)) => Store::new(config, state),
         (config, state) => {
@@ -172,6 +200,7 @@ fn run(cli: Cli) -> Result<u8, String> {
         Command::Allow { rules, root, .. } => allow_rules(&store, &rules, root.as_deref()),
         Command::Watch { action } => watch::run(&store, action),
         Command::Status => status(&store),
+        Command::Service { action } => service::run(action, &daemon_args),
         Command::Pause { duration } => pause(&store, duration),
         Command::Resume => resume(&store),
         Command::Init { watch } => init(&store, &watch),
