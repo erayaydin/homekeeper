@@ -13,7 +13,7 @@ use tauri::{AppHandle, Manager, WindowEvent};
 use crate::engine::Engine;
 
 /// The app's name as people see it.
-const TITLE: &str = "Homekeeper";
+const TITLE: &str = homekeeper_core::TITLE;
 
 /// The label of the window tauri.conf.json defines.
 const MAIN_WINDOW: &str = "main";

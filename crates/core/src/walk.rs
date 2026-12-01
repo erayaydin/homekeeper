@@ -24,11 +24,25 @@ pub enum Step {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("cannot read {}: {source}", path.display())]
+#[error("cannot read {}: {source}{}", path.display(), permission_hint(std::env::consts::OS, source.kind()))]
 pub struct ReadError {
     pub path: PathBuf,
     #[source]
     pub source: io::Error,
+}
+
+/// What to do about a denied read on `os`: macOS asks before an app may read
+/// folders such as Documents, Desktop or Downloads, and refuses quietly when
+/// nobody was asked.
+fn permission_hint(os: &str, kind: io::ErrorKind) -> String {
+    if os == "macos" && kind == io::ErrorKind::PermissionDenied {
+        format!(
+            "; allow {} in System Settings → Privacy & Security → Files and Folders, or Full Disk Access",
+            crate::TITLE
+        )
+    } else {
+        String::new()
+    }
 }
 
 /// Visits the root's direct children, and with `recursive`, the contents of
@@ -121,4 +135,33 @@ fn read_folder(path: &Path) -> Result<(Vec<Child>, Vec<ReadError>), ReadError> {
     }
     children.sort_by(|a, b| a.name.cmp(&b.name));
     Ok((children, unreadable))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn denied_reads_on_macos_say_where_to_allow_them() {
+        let hint = permission_hint("macos", io::ErrorKind::PermissionDenied);
+        assert!(hint.contains("Privacy & Security"), "{hint}");
+        assert_eq!(
+            permission_hint("linux", io::ErrorKind::PermissionDenied),
+            ""
+        );
+        assert_eq!(permission_hint("macos", io::ErrorKind::NotFound), "");
+    }
+
+    #[test]
+    fn read_errors_name_the_folder() {
+        let error = ReadError {
+            path: PathBuf::from("/home/me/Documents"),
+            source: io::Error::from(io::ErrorKind::NotFound),
+        };
+        assert!(
+            error
+                .to_string()
+                .starts_with("cannot read /home/me/Documents: ")
+        );
+    }
 }

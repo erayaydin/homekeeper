@@ -35,7 +35,7 @@ use homekeeper_core::store::Store;
 pub(crate) const NAME: &str = "homekeeper";
 
 /// The program's name as people see it.
-pub(crate) const TITLE: &str = "Homekeeper";
+pub(crate) const TITLE: &str = homekeeper_core::TITLE;
 
 /// Watch folders in your home directory and get notified about new files.
 #[derive(Parser)]

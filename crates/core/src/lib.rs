@@ -1,5 +1,8 @@
 //! Watcher engine, config and allowlist for Homekeeper.
 
+/// The program's name as people see it.
+pub const TITLE: &str = "Homekeeper";
+
 pub mod accept;
 pub mod allow;
 pub mod baseline;
