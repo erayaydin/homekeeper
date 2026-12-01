@@ -204,6 +204,69 @@ pub fn add_rules(
     var: impl Fn(&str) -> Option<OsString>,
 ) -> Result<(String, Vec<bool>), EditError> {
     let mut document: DocumentMut = text.parse()?;
+    let list = allow_list(&mut document, scope, home, &var)?;
+    let added = rules
+        .iter()
+        .map(|rule| {
+            let present = list.iter().any(|item| item.as_str() == Some(rule));
+            if !present {
+                list.push(rule.as_str());
+            }
+            !present
+        })
+        .collect();
+    Ok((document.to_string(), added))
+}
+
+/// Removes `rules` from `scope` in the config, under the state lock.
+/// Returns, for each rule, whether it was removed (`false`: it was not
+/// there).
+pub fn remove_rules(
+    store: &Store,
+    home: &Path,
+    var: impl Fn(&str) -> Option<OsString>,
+    scope: &Scope,
+    rules: &[String],
+) -> Result<Vec<bool>, EditError> {
+    let _lock = store.lock_state()?;
+    let text = store.read_config()?;
+    let (edited, removed) = remove_rules_text(&text, scope, rules, home, &var)?;
+    Config::parse(&edited, home, &var)?;
+    if removed.iter().any(|removed| *removed) {
+        store.write_config(&edited)?;
+    }
+    Ok(removed)
+}
+
+/// Removes `rules` from `scope` in the config `text`. Returns the new text
+/// and, for each rule, whether it was removed.
+pub fn remove_rules_text(
+    text: &str,
+    scope: &Scope,
+    rules: &[String],
+    home: &Path,
+    var: impl Fn(&str) -> Option<OsString>,
+) -> Result<(String, Vec<bool>), EditError> {
+    let mut document: DocumentMut = text.parse()?;
+    let list = allow_list(&mut document, scope, home, &var)?;
+    let removed = rules
+        .iter()
+        .map(|rule| {
+            let before = list.len();
+            list.retain(|item| item.as_str() != Some(rule));
+            list.len() != before
+        })
+        .collect();
+    Ok((document.to_string(), removed))
+}
+
+/// The `allow` list of `scope`, created when missing.
+fn allow_list<'a>(
+    document: &'a mut DocumentMut,
+    scope: &Scope,
+    home: &Path,
+    var: impl Fn(&str) -> Option<OsString>,
+) -> Result<&'a mut Array, EditError> {
     let (table, name) = match scope {
         Scope::Global => {
             let global = document
@@ -226,22 +289,11 @@ pub fn add_rules(
             (table, format!("the [[watch]] of {}", root.display()))
         }
     };
-    let list = table
+    table
         .entry("allow")
         .or_insert_with(|| value(Array::new()))
         .as_array_mut()
-        .ok_or(EditError::NotAList(name))?;
-    let added = rules
-        .iter()
-        .map(|rule| {
-            let present = list.iter().any(|item| item.as_str() == Some(rule));
-            if !present {
-                list.push(rule.as_str());
-            }
-            !present
-        })
-        .collect();
-    Ok((document.to_string(), added))
+        .ok_or(EditError::NotAList(name))
 }
 
 #[cfg(test)]
@@ -380,6 +432,20 @@ allow = [\"nvim\"]
             remove_root_text(CONFIG, &home().join("Documents"), &home(), |_| None),
             Err(EditError::NoSuchRoot(_))
         ));
+    }
+
+    #[test]
+    fn removes_rules_keeping_comments() {
+        let rules = [".DS_Store".to_owned(), "missing".to_owned()];
+        let (text, removed) =
+            remove_rules_text(CONFIG, &Scope::Global, &rules, &home(), |_| None).unwrap();
+        assert_eq!(removed, [true, false]);
+        assert!(parse(&text).allow.is_empty());
+        assert!(text.contains("# Allowed everywhere."));
+        let scope = Scope::Root(home().join(".config"));
+        let (text, _) =
+            remove_rules_text(CONFIG, &scope, &["nvim".to_owned()], &home(), |_| None).unwrap();
+        assert!(parse(&text).roots[1].allow.is_empty());
     }
 
     #[test]

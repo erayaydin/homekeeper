@@ -7,7 +7,9 @@ use homekeeper_core::allow::Case;
 use homekeeper_core::batch::tilde;
 use homekeeper_core::check::baseline_root;
 use homekeeper_core::config::{Config, watch_path_text};
-use homekeeper_core::edit::{Scope, add_root, allow as allow_rules, remove_root, set_recursive};
+use homekeeper_core::edit::{
+    Scope, add_root, allow as allow_rules, remove_root, remove_rules, set_recursive,
+};
 use homekeeper_core::roots::Roots;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
@@ -108,21 +110,102 @@ pub fn trash(engine: State<'_, Engine>, entries: Vec<EntryRef>) -> Result<(), St
     Ok(())
 }
 
-/// Adds `rule` to the allow rules of the watched folder `root` in the
-/// config. Returns whether it was added, not there already.
+/// Adds `rule` to the allow rules of the watched folder `root`, or to the
+/// global ones without `root`. Returns whether it was added, not there
+/// already.
 #[tauri::command]
-pub fn allow(engine: State<'_, Engine>, root: String, rule: String) -> Result<bool, String> {
+pub fn allow(
+    engine: State<'_, Engine>,
+    root: Option<String>,
+    rule: String,
+) -> Result<bool, String> {
     let added = allow_rules(
         engine.store(),
         engine.home(),
         var,
         Case::platform(),
-        &Scope::Root(PathBuf::from(root)),
+        &scope(root),
         &[rule],
     )
     .map_err(|error| error.to_string())?;
     engine.changed();
     Ok(added.first().copied().unwrap_or(false))
+}
+
+/// Removes `rule` from the allow rules of the watched folder `root`, or
+/// from the global ones without `root`.
+#[tauri::command]
+pub fn remove_rule(
+    engine: State<'_, Engine>,
+    root: Option<String>,
+    rule: String,
+) -> Result<(), String> {
+    remove_rules(engine.store(), engine.home(), var, &scope(root), &[rule])
+        .map_err(|error| error.to_string())?;
+    engine.changed();
+    Ok(())
+}
+
+fn scope(root: Option<String>) -> Scope {
+    match root {
+        Some(root) => Scope::Root(PathBuf::from(root)),
+        None => Scope::Global,
+    }
+}
+
+/// The allow rules, as the UI shows them.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Rules {
+    global: Vec<String>,
+    folders: Vec<FolderRules>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderRules {
+    root: String,
+    root_shown: String,
+    rules: Vec<String>,
+}
+
+#[tauri::command]
+pub fn rules(engine: State<'_, Engine>) -> Result<Rules, String> {
+    let config = load_config(&engine)?;
+    Ok(Rules {
+        global: config.allow.clone(),
+        folders: config
+            .roots
+            .iter()
+            .map(|root| FolderRules {
+                root: root.path.to_string_lossy().into_owned(),
+                root_shown: tilde(&root.path, Some(engine.home())),
+                rules: root.allow.clone(),
+            })
+            .collect(),
+    })
+}
+
+/// The entries in the watched folder's baseline, with `/` between folders.
+#[tauri::command]
+pub fn baseline(engine: State<'_, Engine>, root: String) -> Result<Vec<String>, String> {
+    let baseline = engine
+        .store()
+        .load_baseline(Path::new(&root), Case::platform())
+        .map_err(|error| error.to_string())?;
+    Ok(baseline
+        .map(|baseline| {
+            baseline
+                .paths()
+                .map(|path| {
+                    path.iter()
+                        .map(|part| part.to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join("/")
+                })
+                .collect()
+        })
+        .unwrap_or_default())
 }
 
 /// A watched folder, as the UI shows it.

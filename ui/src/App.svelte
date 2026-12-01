@@ -6,6 +6,7 @@
 
   import Folders from "./views/Folders.svelte";
   import Pending from "./views/Pending.svelte";
+  import Rules from "./views/Rules.svelte";
 </script>
 
 <ModeWatcher defaultMode="system" />
@@ -16,8 +17,10 @@
     <Tabs.List>
       <Tabs.Trigger value="pending">Pending</Tabs.Trigger>
       <Tabs.Trigger value="folders">Folders</Tabs.Trigger>
+      <Tabs.Trigger value="rules">Rules</Tabs.Trigger>
     </Tabs.List>
     <Tabs.Content value="pending"><Pending /></Tabs.Content>
     <Tabs.Content value="folders"><Folders /></Tabs.Content>
+    <Tabs.Content value="rules"><Rules /></Tabs.Content>
   </Tabs.Root>
 </main>

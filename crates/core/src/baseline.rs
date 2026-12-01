@@ -73,6 +73,11 @@ impl Baseline {
         encode(path).is_some_and(|encoded| self.keys.contains(&self.key(&encoded)))
     }
 
+    /// The entries, sorted, relative to the root.
+    pub fn paths(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        self.paths.iter().filter_map(|encoded| decode(encoded))
+    }
+
     pub fn len(&self) -> usize {
         self.paths.len()
     }
@@ -205,6 +210,18 @@ mod tests {
         baseline.insert(&path("Documents")).unwrap();
         baseline.insert(&path("documents")).unwrap();
         assert_eq!(baseline.to_text(), "Documents\n");
+    }
+
+    #[test]
+    fn lists_paths_sorted() {
+        let mut baseline = Baseline::new(Case::Sensitive);
+        for entry in ["b", "a/c", "100%"] {
+            baseline.insert(&path(entry)).unwrap();
+        }
+        assert_eq!(
+            baseline.paths().collect::<Vec<_>>(),
+            [path("100%"), path("a/c"), path("b")]
+        );
     }
 
     #[test]
