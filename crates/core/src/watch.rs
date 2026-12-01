@@ -4,7 +4,9 @@
 use std::path::PathBuf;
 
 use notify::event::ModifyKind;
-use notify::{Config, Event, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode};
+use notify::{
+    Config, ErrorKind, Event, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode,
+};
 
 use crate::roots::Roots;
 
@@ -39,9 +41,50 @@ pub fn signals(event: notify::Result<Event>) -> Vec<Signal> {
     paths.into_iter().map(Signal::Changed).collect()
 }
 
+/// Whether `error` means the system's limit of watches is used up.
+pub fn is_limit(error: &notify::Error) -> bool {
+    matches!(error.kind, ErrorKind::MaxFilesWatch)
+}
+
+/// A watcher error as people should read it: running out of watches says
+/// what is affected and what to do.
+pub fn describe(error: &notify::Error) -> String {
+    if !is_limit(error) {
+        return error.to_string();
+    }
+    let place = error
+        .paths
+        .first()
+        .map(|path| format!(" under {}", path.display()))
+        .unwrap_or_default();
+    limit_message(&place, watch_limit())
+}
+
+fn limit_message(place: &str, limit: Option<u64>) -> String {
+    if cfg!(target_os = "linux") {
+        let limit = limit.map(|limit| format!(" ({limit})")).unwrap_or_default();
+        format!(
+            "the system's limit of watched folders{limit} is reached, so new entries{place} may go unnoticed; raise fs.inotify.max_user_watches or make fewer folders recursive"
+        )
+    } else {
+        format!(
+            "the system's limit of watched files is reached, so new entries{place} may go unnoticed; make fewer folders recursive"
+        )
+    }
+}
+
+/// Linux's limit of inotify watches per user.
+fn watch_limit() -> Option<u64> {
+    std::fs::read_to_string("/proc/sys/fs/inotify/max_user_watches")
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
 /// A root that could not be watched.
 #[derive(Debug, thiserror::Error)]
-#[error("cannot watch {}: {source}", path.display())]
+#[error("cannot watch {}: {}", path.display(), describe(source))]
 pub struct WatchError {
     pub path: PathBuf,
     #[source]
@@ -193,6 +236,33 @@ mod tests {
             signals(Ok(lost_in)).as_slice(),
             [Signal::Rescan(Some(path))] if path == &PathBuf::from("dir")
         ));
+    }
+
+    #[test]
+    fn running_out_of_watches_says_what_to_do() {
+        let error =
+            notify::Error::new(ErrorKind::MaxFilesWatch).add_path("/home/me/Documents".into());
+        assert!(is_limit(&error));
+        let text = describe(&error);
+        assert!(
+            text.contains("under /home/me/Documents may go unnoticed"),
+            "{text}"
+        );
+        assert!(text.contains("make fewer folders recursive"), "{text}");
+        if cfg!(target_os = "linux") {
+            assert!(text.contains("fs.inotify.max_user_watches"), "{text}");
+        }
+        assert_eq!(
+            limit_message("", Some(8192)).contains("(8192)"),
+            cfg!(target_os = "linux")
+        );
+    }
+
+    #[test]
+    fn other_errors_keep_their_text() {
+        let error = notify::Error::generic("boom");
+        assert!(!is_limit(&error));
+        assert_eq!(describe(&error), "boom");
     }
 
     #[test]

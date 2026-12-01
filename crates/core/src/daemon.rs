@@ -17,7 +17,7 @@ use crate::pause::Pause;
 use crate::pending::PendingItem;
 use crate::roots::Roots;
 use crate::store::{Store, StoreError};
-use crate::watch::{FolderWatcher, Signal, Watcher};
+use crate::watch::{FolderWatcher, Signal, Watcher, describe, is_limit};
 
 /// How long to wait after the config or a baseline changed before reloading,
 /// since editors write a file in several steps.
@@ -193,6 +193,7 @@ impl Daemon {
                         }
                         let notices = engine.replace_roots(roots, config.settle);
                         output.batch.set_window(config.batch);
+                        output.limit_reported = false;
                         output.report(&engine, notices, report);
                         save(store, &mut engine, report);
                         report(Event::Reloaded {
@@ -232,6 +233,9 @@ struct Output {
     was_paused: bool,
     /// New entries held back during the pause.
     held: Vec<PendingItem>,
+    /// Whether running out of watches was reported since the last reload; it
+    /// would otherwise be reported for every new folder.
+    limit_reported: bool,
 }
 
 impl Output {
@@ -241,6 +245,7 @@ impl Output {
             pause,
             was_paused: false,
             held: Vec::new(),
+            limit_reported: false,
         };
         output.was_paused = output.is_paused();
         output
@@ -290,7 +295,14 @@ impl Output {
                         .unwrap_or_default();
                     report(Event::Warning(format!("cannot scan {shown}: {error}")));
                 }
-                Notice::WatchFailed(error) => report(Event::Warning(error.to_string())),
+                Notice::WatchFailed(error) => {
+                    if !is_limit(&error) {
+                        report(Event::Warning(describe(&error)));
+                    } else if !self.limit_reported {
+                        self.limit_reported = true;
+                        report(Event::Warning(describe(&error)));
+                    }
+                }
             }
         }
     }
