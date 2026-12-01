@@ -1,6 +1,7 @@
 import { mount } from "svelte";
 
 import "./app.css";
+import "./themes.css";
 import App from "./App.svelte";
 
 if (!import.meta.env.DEV) {

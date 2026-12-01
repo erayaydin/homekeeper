@@ -1,12 +1,20 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
+  import { setMode, setTheme, theme, userPrefersMode } from "mode-watcher";
   import { onMount } from "svelte";
   import { toast } from "svelte-sonner";
 
   import { Button } from "$lib/components/ui/button/index.js";
   import { Input } from "$lib/components/ui/input/index.js";
   import { Label } from "$lib/components/ui/label/index.js";
+  import { THEMES } from "$lib/themes.js";
+
+  const MODES = [
+    { id: "system", name: "System" },
+    { id: "light", name: "Light" },
+    { id: "dark", name: "Dark" },
+  ] as const;
 
   type Settings = {
     status: string;
@@ -87,6 +95,48 @@
     <h2 class="text-lg font-semibold">Settings</h2>
     <p class="text-muted-foreground text-sm">{settings?.status ?? "Loading…"}</p>
   </header>
+
+  <div class="space-y-4 rounded-lg border p-4">
+    <div>
+      <h3 class="font-medium">Appearance</h3>
+      <p class="text-muted-foreground text-sm">Saved on this machine only.</p>
+    </div>
+    <div class="grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup" aria-label="Theme">
+      {#each THEMES as option (option.id)}
+        {@const current = (theme.current ?? "") === option.id}
+        <button
+          type="button"
+          role="radio"
+          aria-checked={current}
+          class={[
+            "hover:bg-muted flex flex-col gap-2 rounded-md border p-2 text-left text-sm transition-colors",
+            current && "border-primary ring-primary ring-1",
+          ]}
+          onclick={() => setTheme(option.id)}
+        >
+          <span class="flex overflow-hidden rounded-sm border">
+            {#each [...option.light, ...option.dark] as colour, index (index)}
+              <span class="h-4 flex-1" style:background={colour}></span>
+            {/each}
+          </span>
+          {option.name}
+        </button>
+      {/each}
+    </div>
+    <div class="flex flex-wrap gap-2" role="radiogroup" aria-label="Mode">
+      {#each MODES as option (option.id)}
+        <Button
+          role="radio"
+          aria-checked={userPrefersMode.current === option.id}
+          variant={userPrefersMode.current === option.id ? "default" : "outline"}
+          size="sm"
+          onclick={() => setMode(option.id)}
+        >
+          {option.name}
+        </Button>
+      {/each}
+    </div>
+  </div>
 
   <div class="space-y-3 rounded-lg border p-4">
     <div>
