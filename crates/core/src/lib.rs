@@ -3,8 +3,10 @@
 pub mod accept;
 pub mod allow;
 pub mod baseline;
+pub mod batch;
 pub mod check;
 pub mod config;
+pub mod daemon;
 pub mod edit;
 pub mod engine;
 pub mod expand;
