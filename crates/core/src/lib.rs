@@ -9,3 +9,4 @@ pub mod roots;
 pub mod scan;
 pub mod store;
 pub mod walk;
+pub mod watch;

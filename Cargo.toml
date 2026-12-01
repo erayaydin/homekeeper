@@ -13,6 +13,7 @@ clap = { version = "4", features = ["derive"] }
 directories = "6"
 homekeeper-core = { path = "crates/core" }
 ignore = "0.4"
+notify = "9"
 serde = { version = "1", features = ["derive"] }
 tempfile = "3"
 thiserror = "2"
