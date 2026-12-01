@@ -24,6 +24,12 @@ pub enum StoreError {
         #[source]
         source: io::Error,
     },
+    #[error("cannot write {}: {source}", path.display())]
+    Write {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
     #[error("no config at {}; run `homekeeper init` to create one", .0.display())]
     NoConfig(PathBuf),
     #[error("{}: {source}", path.display())]
@@ -135,6 +141,52 @@ impl Store {
             .map(Some)
             .map_err(|source| StoreError::Baseline { path, source })
     }
+
+    /// Writes a new config, unless one exists. Returns whether it wrote one.
+    pub fn create_config(&self, text: &str) -> Result<bool, StoreError> {
+        let path = self.config_path();
+        let write = |source| StoreError::Write {
+            path: path.clone(),
+            source,
+        };
+        fs::create_dir_all(&self.config_dir).map_err(write)?;
+        let mut file = match fs::File::create_new(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
+            Err(source) => return Err(write(source)),
+        };
+        io::Write::write_all(&mut file, text.as_bytes()).map_err(write)?;
+        file.sync_all().map_err(write)?;
+        Ok(true)
+    }
+
+    /// Saves the root's baseline, replacing the old one in one step: a crash
+    /// leaves either the old file or the new one, never half of one.
+    pub fn save_baseline(&self, root: &Path, baseline: &Baseline) -> Result<(), StoreError> {
+        let path = self.baseline_path(root);
+        replace_file(&path, baseline.to_text().as_bytes())
+            .map_err(|source| StoreError::Write { path, source })
+    }
+}
+
+/// Writes `bytes` to a temporary file next to `path`, then renames it over
+/// `path`.
+fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let folder = path.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(folder)?;
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(".tmp");
+    let temp = PathBuf::from(temp);
+    let result = (|| {
+        let mut file = fs::File::create(&temp)?;
+        io::Write::write_all(&mut file, bytes)?;
+        file.sync_all()?;
+        fs::rename(&temp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
 }
 
 /// 64-bit FNV-1a: tiny, and stable across Rust versions, unlike std's hasher.

@@ -84,6 +84,33 @@ fn lists_new_entries_and_exits_one() {
 }
 
 #[test]
+fn no_files_are_allowed_unless_the_config_says_so() {
+    let setup = Setup::new("");
+    for name in [".DS_Store", "desktop.ini", "Thumbs.db"] {
+        setup.touch(name);
+    }
+    let output = setup.check();
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(stderr(&output).contains("3 new entries"));
+}
+
+#[test]
+fn root_rule_takes_back_global_rule() {
+    let setup = Setup::new("allow = [\"!.DS_Store\"]\n");
+    let config = setup.config.path().join("config.toml");
+    let text = fs::read_to_string(&config).unwrap();
+    fs::write(
+        &config,
+        format!("[global]\nallow = [\".DS_Store\"]\n\n{text}"),
+    )
+    .unwrap();
+    setup.touch(".DS_Store");
+    let output = setup.check();
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(stdout(&output).ends_with(".DS_Store\n"));
+}
+
+#[test]
 fn warns_when_root_has_no_baseline() {
     let setup = Setup::new("");
     let output = setup.check();

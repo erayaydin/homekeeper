@@ -1,9 +1,12 @@
-use std::path::{MAIN_SEPARATOR, PathBuf};
+use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use homekeeper_core::allow::Case;
-use homekeeper_core::check::check_root;
+use homekeeper_core::check::{baseline_root, check_root};
+use homekeeper_core::config::{Config, Root, default_allow, default_roots, escape_path, template};
+use homekeeper_core::expand::expand;
+use homekeeper_core::scan::Problems;
 use homekeeper_core::store::Store;
 
 /// Watch folders in your home directory and get notified about new files.
@@ -31,6 +34,23 @@ enum Command {
     /// Prints one path per line, folders with a trailing separator. Exits
     /// with 0 when nothing is new, 1 when something is, 2 on an error.
     Check,
+
+    /// Create the config and take the baseline of every watched folder.
+    ///
+    /// Writes a default config unless one exists, then takes the baseline of
+    /// each watched folder that has none yet: everything in it now is
+    /// accepted. Existing baselines are kept.
+    Init {
+        /// Watch this folder instead of the defaults (repeatable)
+        #[arg(long, value_name = "PATH")]
+        watch: Vec<PathBuf>,
+    },
+
+    /// Take the baseline again, accepting everything in the folder now.
+    Baseline {
+        /// Watched folders to take it for [default: all]
+        roots: Vec<PathBuf>,
+    },
 }
 
 /// Something new was found.
@@ -63,14 +83,141 @@ fn run(cli: Cli) -> Result<u8, String> {
     };
     match cli.command {
         Command::Check => check(&store),
+        Command::Init { watch } => init(&store, &watch),
+        Command::Baseline { roots } => baseline(&store, &roots),
+    }
+}
+
+fn home() -> Result<PathBuf, String> {
+    std::env::home_dir().ok_or_else(|| "cannot find the home folder".to_owned())
+}
+
+fn load_config(store: &Store, home: &Path) -> Result<Config, String> {
+    store
+        .load_config(home, |name| std::env::var_os(name))
+        .map_err(|error| error.to_string())
+}
+
+fn init(store: &Store, watch: &[PathBuf]) -> Result<u8, String> {
+    let home = home()?;
+    let roots = if watch.is_empty() {
+        existing_default_roots(&home)
+    } else {
+        watch
+            .iter()
+            .map(|path| {
+                let absolute = std::path::absolute(path).map_err(|error| error.to_string())?;
+                escape_path(&absolute)
+                    .ok_or_else(|| format!("{} is not valid Unicode", path.display()))
+            })
+            .collect::<Result<_, _>>()?
+    };
+    let config_path = store.config_path();
+    let created = store
+        .create_config(&template(&roots, default_allow()))
+        .map_err(|error| error.to_string())?;
+    if created {
+        eprintln!("created {}", config_path.display());
+    } else {
+        eprintln!("keeping the existing {}", config_path.display());
+        if !watch.is_empty() {
+            eprintln!(
+                "warning: --watch only applies to a new config; edit the existing one to change folders"
+            );
+        }
+    }
+    let config = load_config(store, &home)?;
+    let case = Case::platform();
+    let mut failed = false;
+    for root in &config.roots {
+        let shown = root.path.display();
+        let has_baseline = match store.load_baseline(&root.path, case) {
+            Ok(baseline) => baseline.is_some(),
+            Err(error) => {
+                eprintln!("error: {error}");
+                failed = true;
+                continue;
+            }
+        };
+        if has_baseline {
+            eprintln!("{shown}: keeping its baseline (`homekeeper baseline` takes it again)");
+            continue;
+        }
+        failed |= !take(store, &config, root, case);
+    }
+    eprintln!("run `homekeeper check` to list new entries");
+    Ok(if failed { FAILED } else { 0 })
+}
+
+/// The default roots whose folders exist, as written in the config.
+fn existing_default_roots(home: &Path) -> Vec<String> {
+    default_roots()
+        .iter()
+        .filter(|root| {
+            expand(root, home, |name| std::env::var_os(name)).is_ok_and(|path| path.is_dir())
+        })
+        .map(|root| (*root).to_owned())
+        .collect()
+}
+
+fn baseline(store: &Store, paths: &[PathBuf]) -> Result<u8, String> {
+    let home = home()?;
+    let config = load_config(store, &home)?;
+    let mut selected = Vec::new();
+    for path in paths {
+        let absolute: PathBuf = std::path::absolute(path)
+            .map_err(|error| error.to_string())?
+            .components()
+            .collect();
+        let root = config
+            .roots
+            .iter()
+            .find(|root| root.path == absolute)
+            .ok_or_else(|| format!("{} is not a watched folder", path.display()))?;
+        selected.push(root);
+    }
+    if paths.is_empty() {
+        selected.extend(&config.roots);
+    }
+    let case = Case::platform();
+    let mut failed = false;
+    for root in selected {
+        failed |= !take(store, &config, root, case);
+    }
+    Ok(if failed { FAILED } else { 0 })
+}
+
+/// Takes and saves one root's baseline, reporting on stderr. Returns whether
+/// it worked.
+fn take(store: &Store, config: &Config, root: &Root, case: Case) -> bool {
+    match baseline_root(config, root, store, case) {
+        Ok((count, problems)) => {
+            warn(&problems);
+            eprintln!(
+                "{}: baseline of {count} {}",
+                root.path.display(),
+                if count == 1 { "entry" } else { "entries" }
+            );
+            true
+        }
+        Err(error) => {
+            eprintln!("error: {}: {error}", root.path.display());
+            false
+        }
+    }
+}
+
+fn warn(problems: &Problems) {
+    for error in &problems.unreadable {
+        eprintln!("warning: {error}");
+    }
+    for error in &problems.unencodable {
+        eprintln!("warning: {error}");
     }
 }
 
 fn check(store: &Store) -> Result<u8, String> {
-    let home = std::env::home_dir().ok_or("cannot find the home folder")?;
-    let config = store
-        .load_config(&home, |name| std::env::var_os(name))
-        .map_err(|error| error.to_string())?;
+    let config = load_config(store, &home()?)?;
     let case = Case::platform();
     let mut new = 0;
     let mut failed = false;

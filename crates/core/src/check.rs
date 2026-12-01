@@ -1,11 +1,12 @@
-//! Checking the roots of a config for new entries.
+//! Checking the roots of a config for new entries, and taking their
+//! baselines.
 
 use std::path::PathBuf;
 
 use crate::allow::{AllowError, Allowlist, Case};
 use crate::baseline::Baseline;
 use crate::config::{Config, Root};
-use crate::scan::find_new;
+use crate::scan::{Problems, find_new, take_baseline};
 use crate::store::{Store, StoreError};
 use crate::walk::{Entry, ReadError};
 
@@ -54,6 +55,26 @@ pub fn check_root(
         unreadable,
         has_baseline,
     })
+}
+
+/// Takes and saves the baseline of `root`, one of `config`'s roots,
+/// replacing any saved one. Returns how many entries it holds.
+pub fn baseline_root(
+    config: &Config,
+    root: &Root,
+    store: &Store,
+    case: Case,
+) -> Result<(usize, Problems), CheckError> {
+    let allow = allowlist(config, root, case)?;
+    let (baseline, problems) = take_baseline(
+        &root.path,
+        root.recursive,
+        &allow,
+        &other_roots(config, root),
+        case,
+    )?;
+    store.save_baseline(&root.path, &baseline)?;
+    Ok((baseline.len(), problems))
 }
 
 /// The global rules, then the root's own rules.

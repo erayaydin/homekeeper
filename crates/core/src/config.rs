@@ -83,6 +83,64 @@ impl Config {
     }
 }
 
+/// The roots `init` watches by default, before checking they exist.
+pub fn default_roots() -> &'static [&'static str] {
+    if cfg!(target_os = "macos") {
+        &["~", "~/.config", "~/Library/Application Support"]
+    } else if cfg!(windows) {
+        &["~", "$APPDATA", "$LOCALAPPDATA"]
+    } else {
+        &[
+            "~",
+            "${XDG_CONFIG_HOME:-~/.config}",
+            "${XDG_DATA_HOME:-~/.local/share}",
+        ]
+    }
+}
+
+/// The global allow rules `init` writes: files the OS itself creates.
+pub fn default_allow() -> &'static [&'static str] {
+    if cfg!(target_os = "macos") {
+        &[".DS_Store"]
+    } else if cfg!(windows) {
+        &["desktop.ini", "Thumbs.db"]
+    } else {
+        &[]
+    }
+}
+
+/// Writes `path` as a watch path: `$` doubled so it is not read as a
+/// variable. `None` when the path is not valid Unicode.
+pub fn escape_path(path: &Path) -> Option<String> {
+    path.to_str().map(|path| path.replace('$', "$$"))
+}
+
+/// A commented config file watching `roots` (watch paths as written in the
+/// file) with the global rules `allow`.
+pub fn template(roots: &[String], allow: &[&str]) -> String {
+    let quote = |text: &str| toml::Value::String(text.to_owned()).to_string();
+    let allow: Vec<String> = allow.iter().map(|rule| quote(rule)).collect();
+    let mut text = String::from(
+        "# Homekeeper config.
+#
+# Each [[watch]] table is a folder to watch. Only its direct children are
+# checked unless it has `recursive = true`. Paths may start with ~ and use
+# environment variables: $NAME, ${NAME} or ${NAME:-fallback}.
+#
+# Allow rules use .gitignore syntax, relative to the watched folder:
+#   allow = [\".cache\", \"*.log\", \"/Downloads/**/*.part\"]
+
+[global]
+# Allowed in every watched folder.
+",
+    );
+    text.push_str(&format!("allow = [{}]\n", allow.join(", ")));
+    for root in roots {
+        text.push_str(&format!("\n[[watch]]\npath = {}\n", quote(root)));
+    }
+    text
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawConfig {
@@ -180,6 +238,41 @@ mod tests {
     fn rejects_invalid_watch_path() {
         let error = parse("[[watch]]\npath = \"Documents\"\n").unwrap_err();
         assert!(matches!(error, ConfigError::Path(ExpandError::Relative(_))));
+    }
+
+    #[test]
+    fn template_parses_back() {
+        let roots = vec!["~".to_owned(), "${XDG_CONFIG_HOME:-~/.config}".to_owned()];
+        let text = template(&roots, &[".DS_Store", "say \"hi\""]);
+        let config = parse(&text).unwrap();
+        assert_eq!(config.allow, [".DS_Store", "say \"hi\""]);
+        assert_eq!(
+            config
+                .roots
+                .iter()
+                .map(|root| &root.path)
+                .collect::<Vec<_>>(),
+            [&home(), &home().join(".config")]
+        );
+        assert!(config.roots.iter().all(|root| !root.recursive));
+    }
+
+    #[test]
+    fn escaped_path_keeps_dollar_signs() {
+        let path = home().join("$weird");
+        let text = template(&[escape_path(&path).unwrap()], &[]);
+        assert_eq!(parse(&text).unwrap().roots[0].path, path);
+    }
+
+    #[test]
+    fn default_roots_expand() {
+        for root in default_roots() {
+            let expanded = expand(root, &home(), |name| match name {
+                "APPDATA" | "LOCALAPPDATA" => Some(home().join(name).into_os_string()),
+                _ => None,
+            });
+            assert!(expanded.is_ok(), "{root}: {expanded:?}");
+        }
     }
 
     #[test]
