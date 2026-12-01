@@ -1537,6 +1537,7 @@ name = "homekeeper-app"
 version = "0.1.0"
 dependencies = [
  "homekeeper-core",
+ "serde",
  "tauri",
  "tauri-build",
  "tauri-plugin-notification",

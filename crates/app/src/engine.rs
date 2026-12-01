@@ -12,12 +12,16 @@ use homekeeper_core::pending::PendingItem;
 use homekeeper_core::store::{Store, StoreError};
 use homekeeper_core::watch::FolderWatcher;
 use tauri::menu::MenuItem;
-use tauri::{AppHandle, Manager, Wry};
+use tauri::{AppHandle, Emitter, Manager, Wry};
 use tauri_plugin_notification::NotificationExt;
 
 use crate::status::{Mode, Snapshot};
 
+/// The event the window gets when the pending list may have changed.
+pub const PENDING_CHANGED: &str = "pending-changed";
+
 pub struct Engine {
+    app: AppHandle,
     store: Store,
     home: PathBuf,
     mode: Mutex<Mode>,
@@ -39,6 +43,7 @@ impl Engine {
         };
         let files = watch_files(app, &store);
         app.manage(Engine {
+            app: app.clone(),
             store,
             home,
             mode: Mutex::new(Mode::Starting),
@@ -48,6 +53,20 @@ impl Engine {
             _files: files,
         });
         run(app.clone());
+    }
+
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
+    pub fn home(&self) -> &Path {
+        &self.home
+    }
+
+    /// Updates the status line and tells the window to reload, after
+    /// something changed the state files.
+    pub fn changed(&self) {
+        self.refresh(&self.app);
     }
 
     /// Stops the engine, if this app runs it.
@@ -98,6 +117,7 @@ impl Engine {
             paused: pause.is_some(),
         };
         let _ = self.status_item.set_text(snapshot.line());
+        let _ = app.emit(PENDING_CHANGED, ());
     }
 
     /// Refreshes once at `end`, when a timed pause runs out.

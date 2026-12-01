@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod commands;
 mod engine;
 mod status;
 
@@ -28,6 +29,10 @@ fn main() {
             Engine::start(app.handle(), status);
             Ok(())
         })
+        .invoke_handler(tauri::generate_handler![
+            commands::pending,
+            commands::accept
+        ])
         .on_window_event(|window, event| {
             // Closing the window keeps the app running in the tray.
             if let WindowEvent::CloseRequested { api, .. } = event {

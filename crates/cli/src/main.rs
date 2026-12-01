@@ -354,22 +354,10 @@ fn load_roots(store: &Store) -> Result<Roots, String> {
     Roots::load(&config, store, Case::platform()).map_err(|error| error.to_string())
 }
 
-/// The pending items that are still new: the daemon may not have caught up
-/// with entries accepted or allowed since it reported them.
+/// The pending items that are still new.
 fn still_pending(store: &Store, roots: &Roots) -> Result<Vec<PendingItem>, String> {
     let pending = store.load_pending().map_err(|error| error.to_string())?;
-    Ok(pending
-        .iter()
-        .filter(|item| {
-            roots
-                .find(&item.root)
-                .and_then(|index| roots.get(index))
-                .is_some_and(|root| {
-                    !root.allow.allows(&item.path, item.is_dir)
-                        && !root.baseline.contains(&item.path)
-                })
-        })
-        .collect())
+    Ok(roots.still_pending(&pending))
 }
 
 fn duration(text: &str) -> Result<std::time::Duration, String> {

@@ -8,6 +8,7 @@ use crate::allow::{Allowlist, Case};
 use crate::baseline::Baseline;
 use crate::check::{CheckError, allowlist};
 use crate::config::{Config, Root};
+use crate::pending::{Pending, PendingItem};
 use crate::store::Store;
 
 /// A root, ready to decide about paths below it.
@@ -108,6 +109,23 @@ impl Roots {
         let (index, root) = self.root_of(path)?;
         let relative = path.strip_prefix(&root.watch_path).ok()?;
         Some((index, relative.to_owned()))
+    }
+
+    /// The items of `pending` that are still new: the daemon may not have
+    /// caught up with entries accepted or allowed since it reported them,
+    /// and items of roots no longer watched are left out.
+    pub fn still_pending(&self, pending: &Pending) -> Vec<PendingItem> {
+        pending
+            .iter()
+            .filter(|item| {
+                self.find(&item.root)
+                    .and_then(|index| self.get(index))
+                    .is_some_and(|root| {
+                        !root.allow.allows(&item.path, item.is_dir)
+                            && !root.baseline.contains(&item.path)
+                    })
+            })
+            .collect()
     }
 
     /// The index of the root whose configured path is `path`.
@@ -297,6 +315,22 @@ mod tests {
             roots.classify(&absolute("home/me/Documents/fresh"), false),
             None
         );
+    }
+
+    #[test]
+    fn still_pending_leaves_out_covered_items() {
+        let roots = Roots::new(vec![watched("home/me", false, &["*.log"], &["known"])]);
+        let mut pending = Pending::default();
+        for name in ["new", "debug.log", "known"] {
+            pending.insert(&absolute("home/me"), &relative(name), false);
+        }
+        pending.insert(&absolute("elsewhere"), &relative("x"), false);
+        let left: Vec<_> = roots
+            .still_pending(&pending)
+            .into_iter()
+            .map(|item| item.path)
+            .collect();
+        assert_eq!(left, [relative("new")]);
     }
 
     #[test]
