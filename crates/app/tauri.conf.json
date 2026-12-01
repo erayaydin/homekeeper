@@ -19,7 +19,8 @@
       {
         "title": "Homekeeper",
         "width": 900,
-        "height": 600
+        "height": 600,
+        "visible": false
       }
     ],
     "security": {
