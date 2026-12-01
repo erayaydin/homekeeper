@@ -21,6 +21,7 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_window(app);
         }))
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
@@ -36,6 +37,11 @@ fn main() {
             commands::reveal,
             commands::trash,
             commands::allow,
+            commands::folders,
+            commands::add_folder,
+            commands::remove_folder,
+            commands::set_folder_recursive,
+            commands::retake_baseline,
         ])
         .on_window_event(|window, event| {
             // Closing the window keeps the app running in the tray.

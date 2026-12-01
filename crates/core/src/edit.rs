@@ -91,6 +91,49 @@ pub fn remove_root(
     Ok(())
 }
 
+/// Sets whether the root is recursive, under the state lock. Its baseline
+/// should be taken again afterwards: it holds different entries in each mode.
+pub fn set_recursive(
+    store: &Store,
+    home: &Path,
+    var: impl Fn(&str) -> Option<OsString>,
+    root: &Path,
+    recursive: bool,
+) -> Result<(), EditError> {
+    let _lock = store.lock_state()?;
+    let edited = set_recursive_text(&store.read_config()?, root, recursive, home, &var)?;
+    Config::parse(&edited, home, &var)?;
+    store.write_config(&edited)?;
+    Ok(())
+}
+
+/// Sets `recursive` in the `[[watch]]` table whose path expands to `root`,
+/// leaving the key out when false, its default.
+pub fn set_recursive_text(
+    text: &str,
+    root: &Path,
+    recursive: bool,
+    home: &Path,
+    var: impl Fn(&str) -> Option<OsString>,
+) -> Result<String, EditError> {
+    let mut document: DocumentMut = text.parse()?;
+    let watch = document
+        .get_mut("watch")
+        .and_then(Item::as_array_of_tables_mut)
+        .and_then(|watches| {
+            watches
+                .iter_mut()
+                .find(|watch| watch_matches(watch, root, home, &var))
+        })
+        .ok_or_else(|| EditError::NoSuchRoot(root.to_owned()))?;
+    if recursive {
+        watch.insert("recursive", value(true));
+    } else {
+        watch.remove("recursive");
+    }
+    Ok(document.to_string())
+}
+
 /// Adds a `[[watch]]` table for `path` to the config `text`.
 pub fn add_root_text(text: &str, path: &str, recursive: bool) -> Result<String, EditError> {
     let mut document: DocumentMut = text.parse()?;
@@ -318,6 +361,17 @@ allow = [\"nvim\"]
         assert_eq!(config.roots.len(), 1);
         assert_eq!(config.roots[0].path, home());
         assert!(text.contains("# Allowed everywhere."));
+    }
+
+    #[test]
+    fn sets_and_clears_recursive() {
+        let root = home().join(".config");
+        let on = set_recursive_text(CONFIG, &root, true, &home(), |_| None).unwrap();
+        assert!(parse(&on).roots[1].recursive);
+        assert!(!parse(&on).roots[0].recursive);
+        let off = set_recursive_text(&on, &root, false, &home(), |_| None).unwrap();
+        assert!(!off.contains("recursive"), "{off}");
+        assert!(off.contains("# Allowed everywhere."));
     }
 
     #[test]

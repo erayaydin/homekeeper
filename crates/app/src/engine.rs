@@ -17,8 +17,9 @@ use tauri_plugin_notification::NotificationExt;
 
 use crate::status::{Mode, Snapshot};
 
-/// The event the window gets when the pending list may have changed.
-pub const PENDING_CHANGED: &str = "pending-changed";
+/// The event the window gets when the config or the state files may have
+/// changed.
+pub const STATE_CHANGED: &str = "state-changed";
 
 pub struct Engine {
     app: AppHandle,
@@ -117,7 +118,7 @@ impl Engine {
             paused: pause.is_some(),
         };
         let _ = self.status_item.set_text(snapshot.line());
-        let _ = app.emit(PENDING_CHANGED, ());
+        let _ = app.emit(STATE_CHANGED, ());
     }
 
     /// Refreshes once at `end`, when a timed pause runs out.

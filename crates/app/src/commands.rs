@@ -5,10 +5,13 @@ use std::path::{Path, PathBuf};
 use homekeeper_core::accept::{Target, accept as accept_targets};
 use homekeeper_core::allow::Case;
 use homekeeper_core::batch::tilde;
-use homekeeper_core::edit::{Scope, allow as allow_rules};
+use homekeeper_core::check::baseline_root;
+use homekeeper_core::config::{Config, watch_path_text};
+use homekeeper_core::edit::{Scope, add_root, allow as allow_rules, remove_root, set_recursive};
 use homekeeper_core::roots::Roots;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::engine::Engine;
@@ -112,7 +115,7 @@ pub fn allow(engine: State<'_, Engine>, root: String, rule: String) -> Result<bo
     let added = allow_rules(
         engine.store(),
         engine.home(),
-        |name| std::env::var_os(name),
+        var,
         Case::platform(),
         &Scope::Root(PathBuf::from(root)),
         &[rule],
@@ -122,10 +125,127 @@ pub fn allow(engine: State<'_, Engine>, root: String, rule: String) -> Result<bo
     Ok(added.first().copied().unwrap_or(false))
 }
 
-fn load_roots(engine: &Engine) -> Result<Roots, String> {
-    let config = engine
-        .store()
-        .load_config(engine.home(), |name| std::env::var_os(name))
+/// A watched folder, as the UI shows it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Folder {
+    /// The folder as the config has it; identifies it.
+    root: String,
+    root_shown: String,
+    recursive: bool,
+    /// Allow rules that apply, global ones included.
+    rules: usize,
+    /// Entries in its baseline, or `None` without one.
+    baseline: Option<usize>,
+}
+
+#[tauri::command]
+pub fn folders(engine: State<'_, Engine>) -> Result<Vec<Folder>, String> {
+    let config = load_config(&engine)?;
+    let roots = Roots::load(&config, engine.store(), Case::platform())
         .map_err(|error| error.to_string())?;
-    Roots::load(&config, engine.store(), Case::platform()).map_err(|error| error.to_string())
+    Ok(roots
+        .iter()
+        .map(|root| Folder {
+            root: root.root.path.to_string_lossy().into_owned(),
+            root_shown: tilde(&root.root.path, Some(engine.home())),
+            recursive: root.root.recursive,
+            rules: config.allow.len() + root.root.allow.len(),
+            baseline: root.has_baseline.then(|| root.baseline.len()),
+        })
+        .collect())
+}
+
+/// Asks for a folder, watches it and takes its baseline. Returns whether a
+/// folder was picked. Async, so the dialog does not block the main thread.
+#[tauri::command]
+pub async fn add_folder(app: AppHandle, recursive: bool) -> Result<bool, String> {
+    let Some(picked) = app
+        .dialog()
+        .file()
+        .set_title("Watch a folder")
+        .blocking_pick_folder()
+    else {
+        return Ok(false);
+    };
+    let path: PathBuf = picked
+        .into_path()
+        .map_err(|error| error.to_string())?
+        .components()
+        .collect();
+    let engine = app.state::<Engine>();
+    let text = watch_path_text(&path, engine.home())
+        .ok_or_else(|| format!("{} is not valid Unicode", path.display()))?;
+    add_root(engine.store(), engine.home(), var, &text, recursive)
+        .map_err(|error| error.to_string())?;
+    take_baseline(&engine, &path)?;
+    engine.changed();
+    Ok(true)
+}
+
+/// Stops watching the folder and deletes its baseline.
+#[tauri::command]
+pub fn remove_folder(engine: State<'_, Engine>, root: String) -> Result<(), String> {
+    let root = PathBuf::from(root);
+    remove_root(engine.store(), engine.home(), var, &root).map_err(|error| error.to_string())?;
+    engine
+        .store()
+        .remove_baseline(&root)
+        .map_err(|error| error.to_string())?;
+    engine.changed();
+    Ok(())
+}
+
+/// Makes the folder recursive or not, and takes its baseline again.
+#[tauri::command]
+pub fn set_folder_recursive(
+    engine: State<'_, Engine>,
+    root: String,
+    recursive: bool,
+) -> Result<(), String> {
+    let root = PathBuf::from(root);
+    set_recursive(engine.store(), engine.home(), var, &root, recursive)
+        .map_err(|error| error.to_string())?;
+    take_baseline(&engine, &root)?;
+    engine.changed();
+    Ok(())
+}
+
+/// Takes the folder's baseline again, accepting everything in it now.
+#[tauri::command]
+pub fn retake_baseline(engine: State<'_, Engine>, root: String) -> Result<(), String> {
+    take_baseline(&engine, Path::new(&root))?;
+    engine.changed();
+    Ok(())
+}
+
+fn take_baseline(engine: &Engine, root: &Path) -> Result<(), String> {
+    let config = load_config(engine)?;
+    let watched = config
+        .roots
+        .iter()
+        .find(|watched| watched.path == root)
+        .ok_or_else(|| format!("{} is not a watched folder", root.display()))?;
+    let (_, problems) = baseline_root(&config, watched, engine.store(), Case::platform())
+        .map_err(|error| error.to_string())?;
+    for error in problems.unreadable {
+        eprintln!("warning: {error}");
+    }
+    Ok(())
+}
+
+fn var(name: &str) -> Option<std::ffi::OsString> {
+    std::env::var_os(name)
+}
+
+fn load_config(engine: &Engine) -> Result<Config, String> {
+    engine
+        .store()
+        .load_config(engine.home(), var)
+        .map_err(|error| error.to_string())
+}
+
+fn load_roots(engine: &Engine) -> Result<Roots, String> {
+    Roots::load(&load_config(engine)?, engine.store(), Case::platform())
+        .map_err(|error| error.to_string())
 }
