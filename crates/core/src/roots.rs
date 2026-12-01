@@ -115,6 +115,16 @@ impl Roots {
         self.roots.iter().position(|root| root.root.path == path)
     }
 
+    /// The index of the root a person named, by its configured path or its
+    /// real path.
+    pub fn find_user_root(&self, path: &Path) -> Option<usize> {
+        let absolute: PathBuf = std::path::absolute(path).ok()?.components().collect();
+        let real = fs::canonicalize(&absolute).ok();
+        self.roots
+            .iter()
+            .position(|root| root.root.path == absolute || real.as_ref() == Some(&root.watch_path))
+    }
+
     /// Like [`Roots::locate`], for a path a person typed: made absolute
     /// against the current folder, with symlinks resolved. The entry itself
     /// need not exist.

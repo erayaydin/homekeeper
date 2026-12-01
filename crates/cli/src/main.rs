@@ -8,6 +8,7 @@ use homekeeper_core::accept::{Target, accept};
 use homekeeper_core::allow::Case;
 use homekeeper_core::check::{baseline_root, check_root};
 use homekeeper_core::config::{Config, Root, default_allow, default_roots, escape_path, template};
+use homekeeper_core::edit::{Scope, allow};
 use homekeeper_core::expand::expand;
 use homekeeper_core::pending::PendingItem;
 use homekeeper_core::roots::Roots;
@@ -75,6 +76,28 @@ enum Command {
         pending: bool,
     },
 
+    /// Allow entries by rule, on every machine that uses this config.
+    ///
+    /// Adds .gitignore-style rules, relative to the watched folder, to
+    /// config.toml, keeping its comments. To accept particular entries on
+    /// this machine only, use `accept` instead.
+    Allow {
+        /// Rules, such as `*.log`, `.cache` or `/Downloads/**/*.part`
+        #[arg(required = true)]
+        rules: Vec<String>,
+        /// Add them to this watched folder's rules
+        #[arg(
+            long,
+            value_name = "PATH",
+            required_unless_present = "global",
+            conflicts_with = "global"
+        )]
+        root: Option<PathBuf>,
+        /// Add them to the rules of every watched folder
+        #[arg(long)]
+        global: bool,
+    },
+
     /// Take the baseline again, accepting everything in the folder now.
     Baseline {
         /// Watched folders to take it for [default: all]
@@ -115,6 +138,7 @@ fn run(cli: Cli) -> Result<u8, String> {
         Command::Daemon => daemon::run(&store),
         Command::Pending => pending(&store),
         Command::Accept { paths, pending } => accept_entries(&store, &paths, pending),
+        Command::Allow { rules, root, .. } => allow_rules(&store, &rules, root.as_deref()),
         Command::Init { watch } => init(&store, &watch),
         Command::Baseline { roots } => baseline(&store, &roots),
     }
@@ -295,6 +319,38 @@ fn pending(store: &Store) -> Result<u8, String> {
             pending.len().to_string()
         }
     );
+    Ok(0)
+}
+
+fn allow_rules(store: &Store, rules: &[String], root: Option<&Path>) -> Result<u8, String> {
+    let home = home()?;
+    let (scope, place) = match root {
+        None => (Scope::Global, "every watched folder".to_owned()),
+        Some(path) => {
+            let roots = load_roots(store)?;
+            let index = roots
+                .find_user_root(path)
+                .ok_or_else(|| format!("{} is not a watched folder", path.display()))?;
+            let root = &roots.get(index).ok_or("no such root")?.root.path;
+            (Scope::Root(root.clone()), root.display().to_string())
+        }
+    };
+    let added = allow(
+        store,
+        &home,
+        |name| std::env::var_os(name),
+        Case::platform(),
+        &scope,
+        rules,
+    )
+    .map_err(|error| error.to_string())?;
+    for (rule, added) in rules.iter().zip(added) {
+        if added {
+            eprintln!("allowed {rule:?} in {place}");
+        } else {
+            eprintln!("{rule:?} was already allowed in {place}");
+        }
+    }
     Ok(0)
 }
 

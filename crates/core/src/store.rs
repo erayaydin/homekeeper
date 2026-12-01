@@ -6,7 +6,7 @@
 //! <state dir>/           written by Homekeeper, about this machine only
 //!   baseline/<root name>-<hash>.txt
 //!   pending.json
-//!   lock                 held while baselines are read and rewritten
+//!   lock                 held while the config or baselines are rewritten
 //! ```
 
 use std::ffi::OsString;
@@ -139,15 +139,30 @@ impl Store {
         home: &Path,
         var: impl Fn(&str) -> Option<OsString>,
     ) -> Result<Config, StoreError> {
+        let text = self.read_config()?;
         let path = self.config_path();
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Err(StoreError::NoConfig(path));
-            }
-            Err(source) => return Err(StoreError::Read { path, source }),
-        };
         Config::parse(&text, home, var).map_err(|source| StoreError::Config { path, source })
+    }
+
+    /// The config file's text.
+    pub fn read_config(&self) -> Result<String, StoreError> {
+        let path = self.config_path();
+        match fs::read_to_string(&path) {
+            Ok(text) => Ok(text),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                Err(StoreError::NoConfig(path))
+            }
+            Err(source) => Err(StoreError::Read { path, source }),
+        }
+    }
+
+    /// Replaces the config file's text in one step. When the config is a
+    /// symlink, as dotfile managers make it, the file it points to is
+    /// replaced and the symlink stays.
+    pub fn write_config(&self, text: &str) -> Result<(), StoreError> {
+        let path = self.config_path();
+        let target = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        replace_file(&target, text.as_bytes()).map_err(|source| StoreError::Write { path, source })
     }
 
     /// Reads the root's baseline, or `None` when it has none yet.
@@ -164,7 +179,7 @@ impl Store {
     }
 
     /// Waits for and takes the state lock, so only one process at a time
-    /// reads and rewrites the baselines. The OS releases it if the process
+    /// reads and rewrites the config or the baselines. The OS releases it if the process
     /// dies.
     pub fn lock_state(&self) -> Result<StateLock, StoreError> {
         let path = self.state_dir.join("lock");
