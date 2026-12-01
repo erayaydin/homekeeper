@@ -1,0 +1,74 @@
+//! Checking the roots of a config for new entries.
+
+use std::path::PathBuf;
+
+use crate::allow::{AllowError, Allowlist, Case};
+use crate::baseline::Baseline;
+use crate::config::{Config, Root};
+use crate::scan::find_new;
+use crate::store::{Store, StoreError};
+use crate::walk::{Entry, ReadError};
+
+/// The result of checking one root.
+#[derive(Debug)]
+pub struct RootCheck {
+    /// Entries neither the allow rules nor the baseline cover.
+    pub new: Vec<Entry>,
+    /// Folders below the root that could not be read.
+    pub unreadable: Vec<ReadError>,
+    /// Whether the root has a baseline yet.
+    pub has_baseline: bool,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum CheckError {
+    #[error(transparent)]
+    Allow(#[from] AllowError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
+    Read(#[from] ReadError),
+}
+
+/// Checks `root`, one of `config`'s roots, against its allow rules and its
+/// saved baseline.
+pub fn check_root(
+    config: &Config,
+    root: &Root,
+    store: &Store,
+    case: Case,
+) -> Result<RootCheck, CheckError> {
+    let allow = allowlist(config, root, case)?;
+    let baseline = store.load_baseline(&root.path, case)?;
+    let has_baseline = baseline.is_some();
+    let baseline = baseline.unwrap_or_else(|| Baseline::new(case));
+    let (new, unreadable) = find_new(
+        &root.path,
+        root.recursive,
+        &allow,
+        &baseline,
+        &other_roots(config, root),
+    )?;
+    Ok(RootCheck {
+        new,
+        unreadable,
+        has_baseline,
+    })
+}
+
+/// The global rules, then the root's own rules.
+pub fn allowlist(config: &Config, root: &Root, case: Case) -> Result<Allowlist, AllowError> {
+    let rules = config.allow.iter().chain(&root.allow).map(String::as_str);
+    Allowlist::new(rules, case)
+}
+
+/// The paths of every other root, so a walk of `root` skips the ones nested
+/// in it.
+pub fn other_roots(config: &Config, root: &Root) -> Vec<PathBuf> {
+    config
+        .roots
+        .iter()
+        .filter(|other| other.path != root.path)
+        .map(|other| other.path.clone())
+        .collect()
+}

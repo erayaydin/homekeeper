@@ -1,0 +1,197 @@
+//! Where Homekeeper keeps its files, and reading them:
+//!
+//! ```text
+//! <config dir>/          hand-written, fine to sync between machines
+//!   config.toml
+//! <state dir>/           written by Homekeeper, about this machine only
+//!   baseline/<root name>-<hash>.txt
+//! ```
+
+use std::ffi::OsString;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::allow::Case;
+use crate::baseline::{Baseline, BaselineError};
+use crate::config::{Config, ConfigError};
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("cannot read {}: {source}", path.display())]
+    Read {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("no config at {}; run `homekeeper init` to create one", .0.display())]
+    NoConfig(PathBuf),
+    #[error("{}: {source}", path.display())]
+    Config {
+        path: PathBuf,
+        #[source]
+        source: ConfigError,
+    },
+    #[error("{}: {source}", path.display())]
+    Baseline {
+        path: PathBuf,
+        #[source]
+        source: BaselineError,
+    },
+}
+
+/// The config and state folders.
+#[derive(Debug, Clone)]
+pub struct Store {
+    config_dir: PathBuf,
+    state_dir: PathBuf,
+}
+
+impl Store {
+    pub fn new(config_dir: impl Into<PathBuf>, state_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            config_dir: config_dir.into(),
+            state_dir: state_dir.into(),
+        }
+    }
+
+    /// The OS folders, each with a `homekeeper` folder inside:
+    ///
+    /// | OS | Config | State |
+    /// |---|---|---|
+    /// | Linux | `$XDG_CONFIG_HOME` or `~/.config` | `$XDG_STATE_HOME` or `~/.local/state` |
+    /// | macOS | `~/Library/Application Support` | the same |
+    /// | Windows | `%APPDATA%` | `%LOCALAPPDATA%` |
+    pub fn platform() -> Option<Self> {
+        let dirs = directories::BaseDirs::new()?;
+        let state = dirs.state_dir().unwrap_or(dirs.data_local_dir());
+        Some(Self::new(
+            dirs.config_dir().join("homekeeper"),
+            state.join("homekeeper"),
+        ))
+    }
+
+    pub fn config_dir(&self) -> &Path {
+        &self.config_dir
+    }
+
+    pub fn state_dir(&self) -> &Path {
+        &self.state_dir
+    }
+
+    pub fn config_path(&self) -> PathBuf {
+        self.config_dir.join("config.toml")
+    }
+
+    /// The baseline file of the root at `root`: the root's folder name, for
+    /// people, and a hash of its whole path, so two roots never share a file.
+    pub fn baseline_path(&self, root: &Path) -> PathBuf {
+        let name: String = root
+            .file_name()
+            .map(|name| name.to_string_lossy())
+            .unwrap_or_default()
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let name = if name.is_empty() { "root" } else { &name };
+        let hash = fnv1a(root.as_os_str().as_encoded_bytes());
+        self.state_dir
+            .join("baseline")
+            .join(format!("{name}-{:08x}.txt", hash as u32))
+    }
+
+    /// Reads the config. Watch paths expand against `home` and `var`.
+    pub fn load_config(
+        &self,
+        home: &Path,
+        var: impl Fn(&str) -> Option<OsString>,
+    ) -> Result<Config, StoreError> {
+        let path = self.config_path();
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(StoreError::NoConfig(path));
+            }
+            Err(source) => return Err(StoreError::Read { path, source }),
+        };
+        Config::parse(&text, home, var).map_err(|source| StoreError::Config { path, source })
+    }
+
+    /// Reads the root's baseline, or `None` when it has none yet.
+    pub fn load_baseline(&self, root: &Path, case: Case) -> Result<Option<Baseline>, StoreError> {
+        let path = self.baseline_path(root);
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(source) => return Err(StoreError::Read { path, source }),
+        };
+        Baseline::parse(&text, case)
+            .map(Some)
+            .map_err(|source| StoreError::Baseline { path, source })
+    }
+}
+
+/// 64-bit FNV-1a: tiny, and stable across Rust versions, unlike std's hasher.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store() -> Store {
+        Store::new("config", "state")
+    }
+
+    fn absolute(slashed: &str) -> PathBuf {
+        let root = if cfg!(windows) { r"C:\" } else { "/" };
+        slashed
+            .split('/')
+            .fold(PathBuf::from(root), |path, part| path.join(part))
+    }
+
+    #[test]
+    fn baseline_file_is_named_after_root_folder() {
+        let path = store().baseline_path(&absolute("home/me/.config"));
+        let name = path.file_name().unwrap().to_str().unwrap();
+        assert!(name.starts_with(".config-"), "{name}");
+        assert!(name.ends_with(".txt"), "{name}");
+        assert_eq!(path.parent().unwrap(), Path::new("state").join("baseline"));
+    }
+
+    #[test]
+    fn same_folder_name_in_two_places_gets_two_files() {
+        let one = store().baseline_path(&absolute("a/Documents"));
+        let two = store().baseline_path(&absolute("b/Documents"));
+        assert_ne!(one, two);
+    }
+
+    #[test]
+    fn baseline_file_name_is_stable() {
+        assert_eq!(fnv1a(b""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(fnv1a(b"a"), 0xaf63_dc4c_8601_ec8c);
+    }
+
+    #[test]
+    fn unusual_characters_become_underscores() {
+        let path = store().baseline_path(&absolute("home/me/My Files"));
+        let name = path.file_name().unwrap().to_str().unwrap();
+        assert!(name.starts_with("My_Files-"), "{name}");
+    }
+
+    #[test]
+    fn filesystem_root_is_named_root() {
+        let path = store().baseline_path(&absolute(""));
+        let name = path.file_name().unwrap().to_str().unwrap();
+        assert!(name.starts_with("root-"), "{name}");
+    }
+}
