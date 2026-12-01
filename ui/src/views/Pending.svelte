@@ -4,7 +4,10 @@
   import { onMount } from "svelte";
   import { toast } from "svelte-sonner";
 
+  import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
+
   import ConfirmButton from "$lib/components/confirm-button.svelte";
+  import EmptyState from "$lib/components/empty-state.svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import { Input } from "$lib/components/ui/input/index.js";
 
@@ -109,7 +112,11 @@
   </header>
 
   {#if loaded && entries.length === 0}
-    <p class="text-muted-foreground text-sm">Nothing pending. No litterbugs in sight.</p>
+    <EmptyState
+      icon={CircleCheckIcon}
+      title="Nothing pending"
+      text="No litterbugs in sight. New files and folders show up here as they appear."
+    />
   {/if}
 
   {#each groups as group (group.root)}

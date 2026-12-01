@@ -5,7 +5,10 @@
   import { toast } from "svelte-sonner";
 
   import { TITLE } from "$lib/app.js";
+  import FolderPlusIcon from "@lucide/svelte/icons/folder-plus";
+
   import ConfirmButton from "$lib/components/confirm-button.svelte";
+  import EmptyState from "$lib/components/empty-state.svelte";
   import { Badge } from "$lib/components/ui/badge/index.js";
   import { Button } from "$lib/components/ui/button/index.js";
   import { Label } from "$lib/components/ui/label/index.js";
@@ -70,7 +73,15 @@
   </header>
 
   {#if loaded && folders.length === 0}
-    <p class="text-muted-foreground text-sm">No folders watched yet.</p>
+    <EmptyState
+      icon={FolderPlusIcon}
+      title="No folders watched yet"
+      text="Pick a folder, and anything new that appears in it gets reported."
+    >
+      <Button onclick={() => act("add_folder", { recursive: false })} disabled={busy}>
+        Add folder…
+      </Button>
+    </EmptyState>
   {/if}
 
   {#if folders.length > 0}

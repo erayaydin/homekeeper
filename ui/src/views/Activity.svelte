@@ -4,7 +4,10 @@
   import { onMount } from "svelte";
   import { toast } from "svelte-sonner";
 
+  import ScrollTextIcon from "@lucide/svelte/icons/scroll-text";
+
   import { TITLE } from "$lib/app.js";
+  import EmptyState from "$lib/components/empty-state.svelte";
   import { Badge } from "$lib/components/ui/badge/index.js";
 
   type Kind = "new" | "action" | "info" | "warning";
@@ -56,7 +59,7 @@
   {/if}
 
   {#if loaded && entries.length === 0}
-    <p class="text-muted-foreground text-sm">Nothing yet.</p>
+    <EmptyState icon={ScrollTextIcon} title="Nothing yet" text="Events show up here as they happen." />
   {:else}
     <ul class="divide-y rounded-lg border">
       {#each entries as entry, index (index)}
