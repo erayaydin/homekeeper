@@ -59,12 +59,20 @@ pub struct Root {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
+    /// Boxed: the parser's error is large, and every error that holds a
+    /// `ConfigError` would grow with it.
     #[error("invalid config: {0}")]
-    Syntax(#[from] toml::de::Error),
+    Syntax(Box<toml::de::Error>),
     #[error("invalid watch path: {0}")]
     Path(#[from] ExpandError),
     #[error("{} is watched twice", .0.display())]
     DuplicateRoot(PathBuf),
+}
+
+impl From<toml::de::Error> for ConfigError {
+    fn from(error: toml::de::Error) -> Self {
+        Self::Syntax(Box::new(error))
+    }
 }
 
 impl Config {
