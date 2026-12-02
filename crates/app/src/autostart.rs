@@ -14,6 +14,7 @@ mod linux {
     use std::path::{Path, PathBuf};
     use std::{env, fs, io};
 
+    use homekeeper_core::login;
     use tauri::AppHandle;
 
     pub fn is_enabled(_app: &AppHandle) -> Result<bool, String> {
@@ -37,20 +38,8 @@ mod linux {
     }
 
     fn entry_path() -> Result<PathBuf, String> {
-        let config = autostart_folder(
-            env::var_os("XDG_CONFIG_HOME").map(PathBuf::from),
-            env::home_dir().ok_or("cannot find the home folder")?,
-        );
-        Ok(config.join(format!("{}.desktop", crate::TITLE)))
-    }
-
-    /// `$XDG_CONFIG_HOME/autostart` when that is an absolute path, else
-    /// `~/.config/autostart`.
-    fn autostart_folder(config_home: Option<PathBuf>, home: PathBuf) -> PathBuf {
-        config_home
-            .filter(|path| path.is_absolute())
-            .unwrap_or_else(|| home.join(".config"))
-            .join("autostart")
+        let home = env::home_dir().ok_or("cannot find the home folder")?;
+        Ok(login::linux_app_entry(&home, &|name| env::var_os(name)))
     }
 
     /// The program to start: the AppImage file when run from one, since the
@@ -85,22 +74,6 @@ mod linux {
     #[cfg(test)]
     mod tests {
         use super::*;
-
-        #[test]
-        fn follows_xdg_config_home() {
-            assert_eq!(
-                autostart_folder(Some("/home/me/.local/etc".into()), "/home/me".into()),
-                Path::new("/home/me/.local/etc/autostart")
-            );
-            assert_eq!(
-                autostart_folder(None, "/home/me".into()),
-                Path::new("/home/me/.config/autostart")
-            );
-            assert_eq!(
-                autostart_folder(Some("relative".into()), "/home/me".into()),
-                Path::new("/home/me/.config/autostart")
-            );
-        }
 
         #[test]
         fn writes_a_quoted_entry() {

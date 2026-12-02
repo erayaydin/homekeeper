@@ -41,7 +41,12 @@
   const DEFAULT_BATCH = 2;
 
   let settings: Settings | null = $state(null);
-  let autostart: { enabled: boolean; devBuild: boolean; linux: boolean } | null = $state(null);
+  let autostart: {
+    enabled: boolean;
+    devBuild: boolean;
+    linux: boolean;
+    serviceInstalled: boolean;
+  } | null = $state(null);
   let updates: Updates | null = $state(null);
   let busy = $state(false);
   /** The timing fields, in seconds. */
@@ -177,6 +182,13 @@
             Some desktops and window managers need an extra step to run login apps.
           {/if}
         </p>
+        {#if autostart?.enabled && autostart.serviceInstalled}
+          <p class="text-muted-foreground mt-2 text-sm">
+            {TITLE}'s background service is installed too, and also starts at login. Only one of
+            them watches, whichever starts first, so you need just one: turn this off, or remove
+            the service with <code class="text-xs">homekeeper service uninstall</code>.
+          </p>
+        {/if}
         {#if autostart?.devBuild}
           <p class="text-destructive text-xs">
             This is a development build: turning this on starts this build, not an installed app.

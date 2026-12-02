@@ -13,6 +13,7 @@ use homekeeper_core::edit::{
     Scope, add_root, allow as allow_rules, remove_root, remove_rules, set_global_number,
     set_recursive,
 };
+use homekeeper_core::login;
 use homekeeper_core::pause::Pause;
 use homekeeper_core::roots::Roots;
 use serde::{Deserialize, Serialize};
@@ -602,6 +603,9 @@ pub struct Autostart {
     /// On Linux, some desktops and window managers run no login apps by
     /// themselves.
     linux: bool,
+    /// The command line tool's user service is installed, and starts at
+    /// login too.
+    service_installed: bool,
 }
 
 #[tauri::command]
@@ -610,6 +614,8 @@ pub fn autostart(app: AppHandle) -> Result<Autostart, String> {
         enabled: crate::autostart::is_enabled(&app)?,
         dev_build: cfg!(debug_assertions),
         linux: cfg!(target_os = "linux"),
+        service_installed: std::env::home_dir()
+            .is_some_and(|home| login::service_installed(&home, &|name| std::env::var_os(name))),
     })
 }
 

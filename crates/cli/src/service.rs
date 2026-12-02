@@ -8,6 +8,7 @@ use std::process::Command;
 
 use clap::Subcommand;
 use homekeeper_core::config::used_variables;
+use homekeeper_core::login::{self, LAUNCHD_LABEL, SYSTEMD_UNIT, WINDOWS_NAME};
 use homekeeper_core::store::Store;
 
 use crate::{NAME, TITLE};
@@ -62,6 +63,7 @@ pub fn run(action: Action, store: &Store, daemon_args: &[String]) -> Result<u8, 
     let plan = plan(&exe, daemon_args, &variables.passed, &log)?;
     if matches!(action, Action::Install { .. }) {
         variables.explain();
+        warn_about_app();
     }
     match action {
         Action::Install { dry_run: true } => {
@@ -221,6 +223,18 @@ impl Variables {
     }
 }
 
+/// Says that the app starts at login too, when it does.
+fn warn_about_app() {
+    let Some(home) = std::env::home_dir() else {
+        return;
+    };
+    if login::app_starts_at_login(&home, &|name| std::env::var_os(name)) {
+        eprintln!(
+            "warning: the {TITLE} app starts at login too, and only one of them watches, whichever starts first; you need just one: turn off Start at login in the app's Settings, or run `homekeeper service uninstall`"
+        );
+    }
+}
+
 /// `$A, $B`.
 fn dollars(names: &[String]) -> String {
     names
@@ -289,8 +303,7 @@ fn systemd_config_dir() -> Result<PathBuf, String> {
 }
 
 pub fn systemd_plan(config_dir: &Path, args: &[String], env: &Env) -> Plan {
-    let unit = format!("{NAME}.service");
-    let path = config_dir.join("systemd").join("user").join(&unit);
+    let path = config_dir.join("systemd").join("user").join(SYSTEMD_UNIT);
     let exec: Vec<String> = args.iter().map(|arg| systemd_quote(arg)).collect();
     let environment: String = env
         .iter()
@@ -327,13 +340,13 @@ WantedBy=default.target
         file: Some((path, text)),
         install: vec![
             systemctl(&["daemon-reload"]),
-            systemctl(&["enable", "--now", &unit]),
+            systemctl(&["enable", "--now", SYSTEMD_UNIT]),
         ],
-        uninstall: vec![systemctl(&["disable", "--now", &unit])],
+        uninstall: vec![systemctl(&["disable", "--now", SYSTEMD_UNIT])],
         after_uninstall: vec![systemctl(&["daemon-reload"])],
-        start: vec![systemctl(&["start", &unit])],
-        stop: vec![systemctl(&["stop", &unit])],
-        status: systemctl(&["status", "--no-pager", &unit]),
+        start: vec![systemctl(&["start", SYSTEMD_UNIT])],
+        stop: vec![systemctl(&["stop", SYSTEMD_UNIT])],
+        status: systemctl(&["status", "--no-pager", SYSTEMD_UNIT]),
         logs: Some(format!("journalctl --user -u {NAME}")),
     }
 }
@@ -351,11 +364,6 @@ fn systemd_quote(word: &str) -> String {
         escaped
     }
 }
-
-/// The daemon's launchd label, which also names its file. Not `homekeeper`:
-/// the app's start-at-login agent is `Homekeeper.plist`, and macOS file
-/// names ignore case, so the two would be one file.
-const LAUNCHD_LABEL: &str = "in.yayd.era.homekeeper.daemon";
 
 pub fn launchd_plan(home: &Path, uid: &str, args: &[String], env: &Env) -> Plan {
     let path = home
@@ -484,17 +492,17 @@ pub fn schtasks_plan(args: &[String], log: &Path) -> Plan {
                 "/RL",
                 "LIMITED",
                 "/TN",
-                TITLE,
+                WINDOWS_NAME,
                 "/TR",
                 &command.join(" "),
             ]),
-            schtasks(&["/Run", "/TN", TITLE]),
+            schtasks(&["/Run", "/TN", WINDOWS_NAME]),
         ],
-        uninstall: vec![schtasks(&["/End", "/TN", TITLE])],
-        after_uninstall: vec![schtasks(&["/Delete", "/F", "/TN", TITLE])],
-        start: vec![schtasks(&["/Run", "/TN", TITLE])],
-        stop: vec![schtasks(&["/End", "/TN", TITLE])],
-        status: schtasks(&["/Query", "/V", "/FO", "LIST", "/TN", TITLE]),
+        uninstall: vec![schtasks(&["/End", "/TN", WINDOWS_NAME])],
+        after_uninstall: vec![schtasks(&["/Delete", "/F", "/TN", WINDOWS_NAME])],
+        start: vec![schtasks(&["/Run", "/TN", WINDOWS_NAME])],
+        stop: vec![schtasks(&["/End", "/TN", WINDOWS_NAME])],
+        status: schtasks(&["/Query", "/V", "/FO", "LIST", "/TN", WINDOWS_NAME]),
         logs: Some(log_text),
     }
 }

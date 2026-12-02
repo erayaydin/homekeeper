@@ -178,7 +178,8 @@ homekeeper service install    # watch in the background, from every login
 Only one of them watches at a time: when the daemon already runs, the app
 shows the daemon's state instead of watching too, and a second daemon refuses
 to start. The service runs with `--skip-if-running`, so when the app started
-first, the service exits quietly and the app keeps watching.
+first, the service exits quietly and the app keeps watching. When both are
+set to start at login, the app's Settings and `service install` say so.
 
 ## Configuration
 
