@@ -1,18 +1,18 @@
 class Homekeeper < Formula
   desc "Catches the litterbugs dumping junk in your home folder"
   homepage "https://github.com/erayaydin/homekeeper"
-  version "0.1.1"
+  version "0.2.0"
   license "MIT"
 
   on_macos do
-    url "https://github.com/erayaydin/homekeeper/releases/download/v0.1.1/homekeeper-0.1.1-universal-macos.tar.gz"
-    sha256 "ed20a7ce18f2862edad016c8b4f7a808c5b05ec38f50e1df7c6ea55a67558857"
+    url "https://github.com/erayaydin/homekeeper/releases/download/v0.2.0/homekeeper-0.2.0-universal-macos.tar.gz"
+    sha256 "bd7362aea4ccf0039c45422cda3faa87188e7ea8c49b2ac834f90d55dc85cd1c"
   end
 
   on_linux do
     on_intel do
-      url "https://github.com/erayaydin/homekeeper/releases/download/v0.1.1/homekeeper-0.1.1-x86_64-linux.tar.gz"
-      sha256 "291a9cd2dbae32c95d84ec8c1e154f54207da906415eeaec02403f43e3978706"
+      url "https://github.com/erayaydin/homekeeper/releases/download/v0.2.0/homekeeper-0.2.0-x86_64-linux.tar.gz"
+      sha256 "0d41d4bbf4b30dd4775d40c3c98154a87b7375be6b4e3e3112b27605814b0e4b"
     end
   end
 

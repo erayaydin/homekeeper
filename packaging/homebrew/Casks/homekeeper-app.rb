@@ -1,6 +1,6 @@
 cask "homekeeper-app" do
-  version "0.1.1"
-  sha256 "df2737a3b7e3bd526d8dba18ff0d7908ba8b13b335543ad1f18758dd08055a1d"
+  version "0.2.0"
+  sha256 "670ef4123eb10371935c3f6d12b40e0a0d219b8e702e81dec0d883f3e7915067"
 
   url "https://github.com/erayaydin/homekeeper/releases/download/v#{version}/Homekeeper_#{version}_universal.dmg"
   name "Homekeeper"
