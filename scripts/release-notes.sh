@@ -16,9 +16,10 @@ if [ -z "${notes//[[:space:]]/}" ]; then
   notes="The first release."
 fi
 
-cat <<NOTES
-$notes
-
-These builds are not signed yet. On macOS, open the app the first time with
-right-click → Open; on Windows, choose More info → Run anyway.
+printf '%s\n\n' "$notes"
+cat <<'NOTES'
+These builds are not signed yet. On macOS, when Apple could not verify
+Homekeeper, choose Done, then System Settings → Privacy & Security → Open
+Anyway (for the command line tool: `xattr -d com.apple.quarantine homekeeper`).
+On Windows, choose More info → Run anyway.
 NOTES

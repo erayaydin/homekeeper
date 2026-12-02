@@ -36,8 +36,14 @@ Download the latest version from the
 | macOS (Apple Silicon and Intel) | `.dmg` | `homekeeper-…-universal-macos.tar.gz` |
 | Windows | `.msi` or `-setup.exe` | `homekeeper-…-x86_64-windows.zip` |
 
-The builds are not signed yet. On macOS, open the app the first time with
-right-click → Open; on Windows, choose More info → Run anyway.
+The builds are not signed yet, so the first start comes with a warning:
+
+- **macOS** says Apple could not verify Homekeeper. Choose Done, then open
+  System Settings → Privacy & Security and choose Open Anyway next to
+  Homekeeper. If macOS blocks the command line tool, run
+  `xattr -d com.apple.quarantine homekeeper` once.
+- **Windows** shows "Windows protected your PC": choose More info → Run
+  anyway.
 
 ## The app
 
