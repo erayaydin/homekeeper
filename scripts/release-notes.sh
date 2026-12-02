@@ -18,8 +18,12 @@ fi
 
 printf '%s\n\n' "$notes"
 cat <<'NOTES'
-These builds are not signed yet. On macOS, when Apple could not verify
-Homekeeper, choose Done, then System Settings → Privacy & Security → Open
-Anyway (for the command line tool: `xattr -d com.apple.quarantine homekeeper`).
-On Windows, choose More info → Run anyway.
+> [!WARNING]
+> These builds are not signed yet.
+>
+> **On macOS,** open the app the first time with right-click -> Open
+> ```
+> xattr -dr com.apple.quarantine /Applications/Homekeeper.app
+> ```
+> **On Windows,** choose More info -> Run anyway.
 NOTES
