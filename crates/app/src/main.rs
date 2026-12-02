@@ -5,12 +5,14 @@ mod autostart;
 mod commands;
 mod engine;
 mod status;
+mod updates;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, WindowEvent};
 
 use crate::engine::Engine;
+use crate::updates::Updates;
 
 /// The app's name as people see it.
 const TITLE: &str = homekeeper_core::TITLE;
@@ -33,11 +35,13 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-            let status = tray(app.handle())?;
-            Engine::start(app.handle(), status);
+            let tray = tray(app.handle())?;
+            Engine::start(app.handle(), tray.status);
+            Updates::start(app.handle(), tray.menu, tray.update);
             if app.state::<Engine>().needs_setup() {
                 show_window(app.handle());
             }
@@ -67,6 +71,11 @@ fn main() {
             commands::set_up,
             commands::autostart,
             commands::set_autostart,
+            commands::updates,
+            commands::set_automatic_updates,
+            commands::check_for_updates,
+            commands::install_update,
+            commands::open_release_notes,
         ])
         .on_window_event(|window, event| {
             // Closing the window keeps the app running in the tray.
@@ -84,9 +93,19 @@ fn main() {
         .unwrap_or_else(|error| panic!("{TITLE} could not start: {error}"));
 }
 
-/// Builds the tray icon and its menu. Returns the menu's status line.
-fn tray(app: &AppHandle) -> tauri::Result<MenuItem<tauri::Wry>> {
+/// The tray menu's parts that change while the app runs.
+struct Tray {
+    /// The status line at the top.
+    status: MenuItem<tauri::Wry>,
+    menu: Menu<tauri::Wry>,
+    /// Installs a new version; in the menu only once there is one.
+    update: MenuItem<tauri::Wry>,
+}
+
+/// Builds the tray icon and its menu.
+fn tray(app: &AppHandle) -> tauri::Result<Tray> {
     let status = MenuItem::with_id(app, "status", "Starting…", false, None::<&str>)?;
+    let update = MenuItem::with_id(app, "update", "Install the update", true, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", format!("Open {TITLE}"), true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(
@@ -115,6 +134,14 @@ fn tray(app: &AppHandle) -> tauri::Result<MenuItem<tauri::Wry>> {
         })
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => show_window(app),
+            "update" => {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(error) = app.state::<Updates>().install().await {
+                        eprintln!("warning: {error}");
+                    }
+                });
+            }
             "quit" => {
                 if let Some(engine) = app.try_state::<Engine>() {
                     engine.stop();
@@ -136,7 +163,11 @@ fn tray(app: &AppHandle) -> tauri::Result<MenuItem<tauri::Wry>> {
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
-    Ok(status)
+    Ok(Tray {
+        status,
+        menu,
+        update,
+    })
 }
 
 /// Shows the window and brings it to the front.

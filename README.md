@@ -121,7 +121,7 @@ Homekeeper lives in the tray. Its menu shows the current state, such as
 | Folders | Add and remove watched folders, make one recursive, take a baseline again |
 | Rules | Allow rules for every folder and per folder; browse each baseline |
 | Activity | What happened since the app started |
-| Settings | Theme, start at login, pausing alerts, timing |
+| Settings | Theme, start at login, updates, pausing alerts, timing |
 
 ## The command line
 

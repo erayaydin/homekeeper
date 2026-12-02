@@ -22,6 +22,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::activity::{Activity, Kind};
 use crate::engine::Engine;
+use crate::updates::{Status as UpdateStatus, Updates};
 
 /// A pending entry, as the UI shows it.
 #[derive(Serialize)]
@@ -628,4 +629,39 @@ pub fn set_autostart(
     engine.activity().push(Kind::Action, text);
     engine.changed();
     Ok(())
+}
+
+/// Whether there is a new version, and whether this copy updates itself.
+#[tauri::command]
+pub fn updates(updates: State<'_, Updates>) -> UpdateStatus {
+    updates.status()
+}
+
+/// Turns the regular update checks on or off.
+#[tauri::command]
+pub async fn set_automatic_updates(
+    updates: State<'_, Updates>,
+    enabled: bool,
+) -> Result<(), String> {
+    updates.set_automatic(enabled).await
+}
+
+/// Looks for a new version now.
+#[tauri::command]
+pub async fn check_for_updates(updates: State<'_, Updates>) -> Result<(), String> {
+    updates.check().await
+}
+
+/// Installs the new version and restarts the app.
+#[tauri::command]
+pub async fn install_update(updates: State<'_, Updates>) -> Result<(), String> {
+    updates.install().await
+}
+
+/// Opens the release notes of the new version, or of this one.
+#[tauri::command]
+pub fn open_release_notes(app: AppHandle, updates: State<'_, Updates>) -> Result<(), String> {
+    app.opener()
+        .open_url(updates.notes_url(), None::<&str>)
+        .map_err(|error| error.to_string())
 }

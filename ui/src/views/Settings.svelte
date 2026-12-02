@@ -26,11 +26,23 @@
     pausedUntil: number | null;
   };
 
+  type Updates = {
+    current: string;
+    managed: string | null;
+    automatic: boolean;
+    checking: boolean;
+    installing: boolean;
+    available: string | null;
+    checkedAt: number | null;
+    error: string | null;
+  };
+
   const DEFAULT_SETTLE = 3;
   const DEFAULT_BATCH = 2;
 
   let settings: Settings | null = $state(null);
   let autostart: { enabled: boolean; devBuild: boolean; linux: boolean } | null = $state(null);
+  let updates: Updates | null = $state(null);
   let busy = $state(false);
   /** The timing fields, in seconds. */
   let settle = $state("");
@@ -39,6 +51,7 @@
   async function load() {
     try {
       autostart = await invoke("autostart");
+      updates = await invoke<Updates>("updates");
       settings = await invoke<Settings>("settings");
     } catch (failure) {
       toast.error(String(failure));
@@ -76,6 +89,18 @@
       toast.error(String(failure));
     }
   }
+
+  /** Runs an update command; its progress shows through `updates`. */
+  async function update(command: string, args: Record<string, unknown> = {}) {
+    try {
+      await invoke(command, args);
+    } catch (failure) {
+      toast.error(String(failure));
+    }
+    await load();
+  }
+
+  const clock = (at: number) => new Date(at).toLocaleString([], { hour: "2-digit", minute: "2-digit" });
 
   const until = (at: number) =>
     new Date(at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
@@ -170,6 +195,56 @@
           )}
       />
     </div>
+  </div>
+
+  <div class="space-y-3 rounded-lg border p-4">
+    <div class="flex items-start justify-between gap-4">
+      <div>
+        <Label for="updates" class="font-medium">Updates</Label>
+        <p class="text-muted-foreground text-sm">
+          {#if updates?.managed}
+            {updates.managed}
+          {:else}
+            Look for new versions now and then, and ask before installing one.
+          {/if}
+        </p>
+      </div>
+      <Switch
+        id="updates"
+        checked={updates?.automatic ?? false}
+        disabled={updates === null || updates.managed !== null}
+        onCheckedChange={(enabled) => update("set_automatic_updates", { enabled })}
+      />
+    </div>
+    {#if updates && !updates.managed}
+      <div class="flex flex-wrap items-center gap-2 text-sm">
+        {#if updates.installing}
+          <span>Installing {TITLE} {updates.available}…</span>
+        {:else if updates.available}
+          <span class="font-medium">{TITLE} {updates.available} is available.</span>
+          <Button size="sm" onclick={() => update("install_update")}>Install and restart</Button>
+          <Button size="sm" variant="ghost" onclick={() => update("open_release_notes")}>What's new</Button>
+        {:else}
+          <span class="text-muted-foreground">
+            {#if updates.checking}
+              Checking…
+            {:else if updates.checkedAt}
+              Version {updates.current} is the latest (checked at {clock(updates.checkedAt)}).
+            {:else}
+              Version {updates.current}.
+            {/if}
+          </span>
+          <Button size="sm" variant="outline" disabled={updates.checking} onclick={() => update("check_for_updates")}>
+            Check now
+          </Button>
+        {/if}
+      </div>
+      {#if updates.error}
+        <p class="text-destructive text-xs">{updates.error}</p>
+      {/if}
+    {:else if updates}
+      <p class="text-muted-foreground text-sm">Version {updates.current}.</p>
+    {/if}
   </div>
 
   <div class="space-y-3 rounded-lg border p-4">
