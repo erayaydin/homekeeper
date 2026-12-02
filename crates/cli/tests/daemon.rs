@@ -238,7 +238,8 @@ fn second_daemon_skips_quietly_when_asked() {
         .unwrap();
     assert_eq!(output.status.code(), Some(0));
     let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(stderr.contains("already watching (pid "), "{stderr}");
+    // Windows does not let the PID be read from the locked file.
+    assert!(stderr.contains("is already watching"), "{stderr}");
 }
 
 #[test]
