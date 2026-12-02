@@ -73,6 +73,11 @@ fn main() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
+                // Back to the menu bar only, out of the Dock and Cmd+Tab.
+                #[cfg(target_os = "macos")]
+                let _ = window
+                    .app_handle()
+                    .set_activation_policy(tauri::ActivationPolicy::Accessory);
             }
         })
         .run(tauri::generate_context!())
@@ -136,6 +141,10 @@ fn tray(app: &AppHandle) -> tauri::Result<MenuItem<tauri::Wry>> {
 
 /// Shows the window and brings it to the front.
 fn show_window(app: &AppHandle) {
+    // A menu bar app is left out of the Dock and Cmd+Tab; while its window
+    // is open it belongs in both.
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.unminimize();
         let _ = window.show();
