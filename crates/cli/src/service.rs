@@ -345,11 +345,16 @@ fn systemd_quote(word: &str) -> String {
     }
 }
 
+/// The daemon's launchd label, which also names its file. Not `homekeeper`:
+/// the app's start-at-login agent is `Homekeeper.plist`, and macOS file
+/// names ignore case, so the two would be one file.
+const LAUNCHD_LABEL: &str = "in.yayd.era.homekeeper.daemon";
+
 pub fn launchd_plan(home: &Path, uid: &str, args: &[String], env: &Env) -> Plan {
     let path = home
         .join("Library")
         .join("LaunchAgents")
-        .join(format!("{NAME}.plist"));
+        .join(format!("{LAUNCHD_LABEL}.plist"));
     let log = home
         .join("Library")
         .join("Logs")
@@ -381,7 +386,7 @@ pub fn launchd_plan(home: &Path, uid: &str, args: &[String], env: &Env) -> Plan 
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>{NAME}</string>
+  <string>{LAUNCHD_LABEL}</string>
   <key>ProgramArguments</key>
   <array>
 {program}  </array>
@@ -401,7 +406,7 @@ pub fn launchd_plan(home: &Path, uid: &str, args: &[String], env: &Env) -> Plan 
 "#
     );
     let domain = format!("gui/{uid}");
-    let service = format!("{domain}/{NAME}");
+    let service = format!("{domain}/{LAUNCHD_LABEL}");
     let plist = path.to_string_lossy().into_owned();
     let launchctl = |words: &[&str]| -> Cmd {
         std::iter::once("launchctl")
@@ -563,7 +568,10 @@ WantedBy=default.target
         let (path, text) = plan.file.unwrap();
         assert_eq!(
             path,
-            Path::new("/Users/me/Library/LaunchAgents/homekeeper.plist")
+            Path::new("/Users/me/Library/LaunchAgents/in.yayd.era.homekeeper.daemon.plist")
+        );
+        assert!(
+            text.contains("<key>Label</key>\n  <string>in.yayd.era.homekeeper.daemon</string>")
         );
         assert!(
             text.contains(
@@ -577,12 +585,16 @@ WantedBy=default.target
                 "launchctl",
                 "bootstrap",
                 "gui/501",
-                "/Users/me/Library/LaunchAgents/homekeeper.plist"
+                "/Users/me/Library/LaunchAgents/in.yayd.era.homekeeper.daemon.plist"
             ])
         );
         assert_eq!(
             plan.stop[0],
-            args(&["launchctl", "bootout", "gui/501/homekeeper"])
+            args(&[
+                "launchctl",
+                "bootout",
+                "gui/501/in.yayd.era.homekeeper.daemon"
+            ])
         );
     }
 
