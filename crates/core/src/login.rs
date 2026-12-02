@@ -95,6 +95,8 @@ fn succeeds(command: &[&str]) -> bool {
 mod tests {
     use super::*;
 
+    // The tests that use it compare Unix paths.
+    #[cfg(unix)]
     fn vars(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
         let pairs: Vec<(String, OsString)> = pairs
             .iter()
