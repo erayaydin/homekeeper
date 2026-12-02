@@ -11,9 +11,14 @@ version=$1
 here=$(dirname "$0")
 
 "$here/release-notes.sh" "$version" > notes.md
-gh release create "v$version" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
-  --title "Homekeeper $version" --notes-file notes.md
 
-# A draft has no tag yet, so it is found by its tag name in the list.
-id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"v$version\") | .id")
+# The response carries the new release's id; listing releases right after
+# creating one can miss it.
+id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --method POST \
+  -f tag_name="v$version" -f target_commitish="$GITHUB_SHA" \
+  -f name="Homekeeper $version" -F draft=true -F body=@notes.md --jq .id)
+if [ -z "$id" ]; then
+  echo "creating the draft release returned no id" >&2
+  exit 1
+fi
 echo "id=$id" >> "$GITHUB_OUTPUT"
