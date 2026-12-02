@@ -1,0 +1,6 @@
+[submodule "packaging/aur/homekeeper"]
+	path = packaging/aur/homekeeper
+	url = ssh://aur@aur.archlinux.org/homekeeper.git
+[submodule "packaging/aur/homekeeper-bin"]
+	path = packaging/aur/homekeeper-bin
+	url = ssh://aur@aur.archlinux.org/homekeeper-bin.git
