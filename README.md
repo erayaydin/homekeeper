@@ -2,8 +2,12 @@
 
 [![CI](https://github.com/erayaydin/homekeeper/actions/workflows/ci.yml/badge.svg)](https://github.com/erayaydin/homekeeper/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/erayaydin/homekeeper)](https://github.com/erayaydin/homekeeper/releases/latest)
+[![Windows](https://img.shields.io/badge/Windows-0078D4)](#windows)
+[![macOS](https://img.shields.io/badge/macOS-555555)](#macos)
+[![Linux](https://img.shields.io/badge/Linux-FCC624)](#linux)
 [![AUR](https://img.shields.io/aur/version/homekeeper-bin?label=AUR)](https://aur.archlinux.org/packages/homekeeper-bin)
 [![Scoop](https://img.shields.io/scoop/v/homekeeper-app?bucket=https://github.com/erayaydin/bucket&label=Scoop)](https://github.com/erayaydin/bucket)
+[![Homebrew](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Ferayaydin%2Fhomebrew-tap%2Fmain%2FCasks%2Fhomekeeper-app.rb&search=version%20%22(%5B%5E%22%5D%2B)%22&replace=v%241&label=Homebrew)](https://github.com/erayaydin/homebrew-tap)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 Catches the litterbugs dumping junk in your home folder.
