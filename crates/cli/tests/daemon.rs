@@ -221,10 +221,11 @@ fn second_daemon_refuses_to_start() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
-    assert!(
-        String::from_utf8(output.stderr)
-            .unwrap()
-            .contains("another daemon is running")
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(
+        stderr.matches("another daemon is running").count(),
+        1,
+        "{stderr}"
     );
 }
 

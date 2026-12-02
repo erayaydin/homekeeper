@@ -42,7 +42,10 @@ pub fn run(store: &Store, options: &Options) -> Result<u8, String> {
             Ok(0)
         }
         Err(error) => {
-            out.note(&format!("error: {error}"));
+            // In a terminal, the error is printed by the caller.
+            if let Out::File(file) = &mut out {
+                log(file, &format!("error: {error}"));
+            }
             Err(error.to_string())
         }
     }
