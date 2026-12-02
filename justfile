@@ -50,6 +50,17 @@ changeset: install
 version: install
     pnpm version-packages
 
+# Update the AUR packages to a released version
+[linux]
+aur-update version="":
+    scripts/aur-update.sh {{version}}
+
+# Commit and push the updated AUR packages
+[linux]
+[confirm("Push the updated AUR packages to the AUR?")]
+aur-publish:
+    scripts/aur-publish.sh
+
 # Install the UI's packages
 ui-install:
     pnpm --dir ui install --frozen-lockfile
