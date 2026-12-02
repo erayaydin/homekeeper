@@ -103,12 +103,17 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           TAURI_APP_PATH: ${{ github.workspace }}/crates/app
+          # Signs the update files the app's updater checks.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           releaseId: ${{ needs.draft.outputs.id }}
           projectPath: .
           tauriScript: pnpm --dir ui tauri
-          args: ${{ matrix.tauri-args }}
-          uploadUpdaterJson: false
+          # Only releases make update files; the path is from ui/, where
+          # the Tauri CLI runs.
+          args: ${{ matrix.tauri-args }} --config ../crates/app/tauri.updater.conf.json
+          uploadUpdaterJson: true
       - name: Build and upload the CLI
         shell: bash
         env:
