@@ -1,5 +1,11 @@
 # Homekeeper
 
+[![CI](https://github.com/erayaydin/homekeeper/actions/workflows/ci.yml/badge.svg)](https://github.com/erayaydin/homekeeper/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/erayaydin/homekeeper)](https://github.com/erayaydin/homekeeper/releases/latest)
+[![AUR](https://img.shields.io/aur/version/homekeeper-bin?label=AUR)](https://aur.archlinux.org/packages/homekeeper-bin)
+[![Scoop](https://img.shields.io/scoop/v/homekeeper-app?bucket=https://github.com/erayaydin/bucket&label=Scoop)](https://github.com/erayaydin/bucket)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 Catches the litterbugs dumping junk in your home folder.
 
 Apps love leaving files and folders where they should not: `~/.something`
@@ -27,23 +33,81 @@ line tool with a background service for those who want neither.
 
 ## Install
 
-Download the latest version from the
-[releases](https://github.com/erayaydin/homekeeper/releases):
+Homekeeper comes in two parts; install one or both:
 
-| System | App | Command line only |
-|---|---|---|
-| Linux | `.AppImage`, `.deb` or `.rpm` | `homekeeper-…-x86_64-linux.tar.gz` |
-| macOS (Apple Silicon and Intel) | `.dmg` | `homekeeper-…-universal-macos.tar.gz` |
-| Windows | `.msi` or `-setup.exe` | `homekeeper-…-x86_64-windows.zip` |
+- **The app** lives in the tray and has a window. It watches by itself
+  while it runs.
+- **The command line tool**, `homekeeper`, can run the same watcher as a
+  background service, for setups without a tray.
 
-The builds are not signed yet, so the first start comes with a warning:
+Every release on the [releases page](https://github.com/erayaydin/homekeeper/releases)
+has installers for each system, and the command line tool on its own.
 
-- **macOS** says Apple could not verify Homekeeper. Choose Done, then open
-  System Settings → Privacy & Security and choose Open Anyway next to
-  Homekeeper. If macOS blocks the command line tool, run
-  `xattr -d com.apple.quarantine homekeeper` once.
-- **Windows** shows "Windows protected your PC": choose More info → Run
-  anyway.
+### Windows
+
+With [Scoop](https://scoop.sh):
+
+```powershell
+scoop bucket add erayaydin https://github.com/erayaydin/bucket
+scoop install erayaydin/homekeeper-app   # the app
+scoop install erayaydin/homekeeper       # the command line tool
+```
+
+Or download from the releases page: `Homekeeper_…_x64-setup.exe` or
+`Homekeeper_…_x64_en-US.msi` for the app, `homekeeper-…-x86_64-windows.zip`
+for the command line tool.
+
+The builds are not signed yet: when Windows says "Windows protected your PC",
+choose More info → Run anyway.
+
+### macOS
+
+With [Homebrew](https://brew.sh):
+
+```sh
+brew install --cask erayaydin/tap/homekeeper-app   # the app
+brew install erayaydin/tap/homekeeper              # the command line tool
+```
+
+Or download from the releases page: `Homekeeper_…_universal.dmg` for the
+app, `homekeeper-…-universal-macos.tar.gz` for the command line tool. Both
+run on Apple Silicon and Intel Macs.
+
+> [!WARNING]
+> The builds are not signed yet, so macOS says Apple could not verify
+> Homekeeper. Homebrew takes care of that; for a download, choose Done, then
+> System Settings → Privacy & Security → Open Anyway, or run:
+> ```sh
+> xattr -dr com.apple.quarantine /Applications/Homekeeper.app
+> ```
+> For the command line tool: `xattr -d com.apple.quarantine homekeeper`.
+
+### Linux
+
+On Arch Linux, from the AUR, with both parts in one package:
+
+```sh
+yay -S homekeeper-bin   # the release build
+yay -S homekeeper       # or build it from source
+```
+
+Elsewhere, download from the releases page: `Homekeeper_…_amd64.AppImage`,
+`.deb` or `.rpm` for the app, `homekeeper-…-x86_64-linux.tar.gz` for the
+command line tool. The command line tool is also in the Homebrew formula
+above, which works on Linux too.
+
+### From source
+
+You need Rust (the version in `rust-toolchain.toml`), and for the app also
+Node.js, pnpm and just (`mise install` sets these up) and, on Linux, the
+libraries listed under [Development](#development).
+
+```sh
+git clone https://github.com/erayaydin/homekeeper
+cd homekeeper
+cargo build --release -p homekeeper-cli   # target/release/homekeeper
+just ui-install && just app-build         # the app's installers, in target/release/bundle
+```
 
 ## The app
 
