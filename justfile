@@ -23,11 +23,20 @@ fmt:
     cargo fmt --all
 
 # Check formatting, code, workflow and script lints
-lint:
+lint: lint-scripts
     cargo fmt --all --check
     cargo clippy --all-targets -- --deny warnings
     actionlint
+
+# Check the shell scripts
+[unix]
+lint-scripts:
     shellcheck scripts/*.sh
+
+# PowerShell does not expand scripts/*.sh; the scripts only run on Linux and macOS, which check them
+[windows]
+lint-scripts:
+    @echo "Skipping shellcheck on Windows"
 
 # Install the tooling
 install:
