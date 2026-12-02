@@ -91,12 +91,11 @@ fn succeeds(command: &[&str]) -> bool {
     process.status().is_ok_and(|status| status.success())
 }
 
-#[cfg(test)]
+// The tests compare Unix paths.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    // The tests that use it compare Unix paths.
-    #[cfg(unix)]
     fn vars(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
         let pairs: Vec<(String, OsString)> = pairs
             .iter()
@@ -110,7 +109,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn xdg_config_home_must_be_absolute() {
         let home = Path::new("/home/me");
@@ -128,7 +126,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[test]
     fn systemd_unit_is_looked_for_in_both_config_folders() {
         let home = Path::new("/home/me");
