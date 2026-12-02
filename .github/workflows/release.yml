@@ -110,9 +110,9 @@ jobs:
           releaseId: ${{ needs.draft.outputs.id }}
           projectPath: .
           tauriScript: pnpm --dir ui tauri
-          # Only releases make update files; the path is from ui/, where
-          # the Tauri CLI runs.
-          args: ${{ matrix.tauri-args }} --config ../crates/app/tauri.updater.conf.json
+          # Only releases make update files. The path is absolute because
+          # the action reads it from projectPath and the Tauri CLI from ui/.
+          args: ${{ matrix.tauri-args }} --config ${{ github.workspace }}/crates/app/tauri.updater.conf.json
           uploadUpdaterJson: true
       - name: Build and upload the CLI
         shell: bash
