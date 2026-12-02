@@ -165,7 +165,7 @@ homekeeper service install    # watch in the background, from every login
 |---|---|
 | `init [--watch PATH]…` | Create the config and take the baseline of every watched folder |
 | `check` | List entries that neither the rules nor the baseline cover; exits 1 when there are any |
-| `daemon [--no-notifications] [--log-file FILE]` | Watch and report new entries as they appear, until stopped |
+| `daemon [--no-notifications] [--log-file FILE] [--skip-if-running]` | Watch and report new entries as they appear, until stopped |
 | `pending` | List entries reported and not yet decided on |
 | `accept PATH…` / `accept --pending` | Accept entries on this machine |
 | `allow RULE… --root PATH` / `--global` | Allow entries by rule, in the config |
@@ -177,7 +177,8 @@ homekeeper service install    # watch in the background, from every login
 
 Only one of them watches at a time: when the daemon already runs, the app
 shows the daemon's state instead of watching too, and a second daemon refuses
-to start.
+to start. The service runs with `--skip-if-running`, so when the app started
+first, the service exits quietly and the app keeps watching.
 
 ## Configuration
 

@@ -17,6 +17,7 @@ fn dry_run_prints_definition_with_folders() {
     assert_eq!(output.status.code(), Some(0));
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("daemon"), "{stdout}");
+    assert!(stdout.contains("--skip-if-running"), "{stdout}");
     assert!(stdout.contains("--config-dir"), "{stdout}");
     assert!(stdout.contains(state.path().file_name().unwrap().to_str().unwrap()));
     let installer = if cfg!(target_os = "macos") {

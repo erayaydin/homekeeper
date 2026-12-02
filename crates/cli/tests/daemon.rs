@@ -229,6 +229,19 @@ fn second_daemon_refuses_to_start() {
 }
 
 #[test]
+fn second_daemon_skips_quietly_when_asked() {
+    let folders = Folders::new(&[]);
+    let _daemon = Daemon::start(&folders);
+    let output = folders
+        .homekeeper(&["daemon", "--no-notifications", "--skip-if-running"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("already watching (pid "), "{stderr}");
+}
+
+#[test]
 fn picks_up_new_allow_rule() {
     let folders = Folders::new(&[]);
     let daemon = Daemon::start(&folders);

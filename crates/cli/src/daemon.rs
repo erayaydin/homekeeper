@@ -6,29 +6,46 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use homekeeper_core::daemon::{Daemon, Event};
+use homekeeper_core::daemon::{Daemon, DaemonError, Event};
 use homekeeper_core::pending::PendingItem;
-use homekeeper_core::store::Store;
+use homekeeper_core::store::{Store, StoreError};
 
-use crate::{alert, describe, home, show};
+use crate::{TITLE, alert, describe, home, show};
 
 /// A log grown past this is set aside as `<name>.1` when the daemon starts.
 const LOG_LIMIT: u64 = 1024 * 1024;
 
-pub fn run(store: &Store, notifications: bool, log_file: Option<&Path>) -> Result<u8, String> {
-    let mut out = match log_file {
+/// How `homekeeper daemon` runs.
+pub struct Options<'a> {
+    pub notifications: bool,
+    pub log_file: Option<&'a Path>,
+    /// When the app or another daemon already watches, say so and succeed
+    /// instead of failing, so the user service is not restarted in a loop.
+    pub skip_if_running: bool,
+}
+
+pub fn run(store: &Store, options: &Options) -> Result<u8, String> {
+    let mut out = match options.log_file {
         Some(path) => Out::File(open_log(path)?),
         None => Out::Terminal,
     };
     let home = home()?;
-    let mut report = |event| print(&mut out, event, notifications, &home);
-    let result = Daemon::new()
-        .run(store, &home, &|name| std::env::var_os(name), &mut report)
-        .map_err(|error| error.to_string());
-    if let Err(error) = &result {
-        out.note(&format!("error: {error}"));
+    let mut report = |event| print(&mut out, event, options.notifications, &home);
+    let result = Daemon::new().run(store, &home, &|name| std::env::var_os(name), &mut report);
+    match result {
+        Ok(()) => Ok(0),
+        Err(DaemonError::Store(StoreError::DaemonRunning { pid })) if options.skip_if_running => {
+            let by = pid.map(|pid| format!(" (pid {pid})")).unwrap_or_default();
+            out.note(&format!(
+                "{TITLE} is already watching{by}, in the app or another daemon; exiting"
+            ));
+            Ok(0)
+        }
+        Err(error) => {
+            out.note(&format!("error: {error}"));
+            Err(error.to_string())
+        }
     }
-    result.map(|()| 0)
 }
 
 /// Where the daemon's output goes.

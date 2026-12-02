@@ -88,6 +88,10 @@ enum Command {
         /// the terminal; set aside as FILE.1 once over 1 MiB
         #[arg(long, value_name = "FILE")]
         log_file: Option<PathBuf>,
+        /// When the app or another daemon is already watching, exit
+        /// successfully instead of failing; the user service runs with this
+        #[arg(long)]
+        skip_if_running: bool,
     },
 
     /// List new entries that were reported and not yet decided on.
@@ -233,7 +237,15 @@ fn run(cli: Cli) -> Result<u8, String> {
         Command::Daemon {
             no_notifications,
             log_file,
-        } => daemon::run(&store, !no_notifications, log_file.as_deref()),
+            skip_if_running,
+        } => daemon::run(
+            &store,
+            &daemon::Options {
+                notifications: !no_notifications,
+                log_file: log_file.as_deref(),
+                skip_if_running,
+            },
+        ),
         Command::Pending => pending(&store),
         Command::Accept { paths, pending } => accept_entries(&store, &paths, pending),
         Command::Allow { rules, root, .. } => allow_rules(&store, &rules, root.as_deref()),

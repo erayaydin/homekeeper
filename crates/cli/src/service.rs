@@ -231,10 +231,17 @@ fn dollars(names: &[String]) -> String {
 }
 
 /// The plan for this OS, for the program at `exe` run as `exe daemon
-/// <daemon_args>` with the variables `env`. On Windows, where the service has
-/// no console, the daemon writes to the log file `log`.
+/// --skip-if-running <daemon_args>` with the variables `env`. On Windows,
+/// where the service has no console, the daemon writes to the log file `log`.
+///
+/// When the app is already watching, the daemon exits successfully, which
+/// systemd (`Restart=on-failure`) and launchd (`SuccessfulExit`) leave be.
 fn plan(exe: &Path, daemon_args: &[String], env: &Env, log: &Path) -> Result<Plan, String> {
-    let mut args = vec![exe.to_string_lossy().into_owned(), "daemon".to_owned()];
+    let mut args = vec![
+        exe.to_string_lossy().into_owned(),
+        "daemon".to_owned(),
+        "--skip-if-running".to_owned(),
+    ];
     args.extend(daemon_args.iter().cloned());
     if cfg!(target_os = "macos") {
         let home = std::env::home_dir().ok_or("cannot find the home folder")?;
