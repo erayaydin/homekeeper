@@ -1,25 +1,47 @@
+<div align="center">
+
+<img src="crates/app/icons/128x128.png" alt="" width="96" height="96">
+
 # Homekeeper
+
+**Catches the litterbugs dumping junk in your home folder.**
 
 [![CI](https://github.com/erayaydin/homekeeper/actions/workflows/ci.yml/badge.svg)](https://github.com/erayaydin/homekeeper/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/erayaydin/homekeeper)](https://github.com/erayaydin/homekeeper/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+<br>
 [![Windows](https://img.shields.io/badge/Windows-0078D4)](#windows)
 [![macOS](https://img.shields.io/badge/macOS-555555)](#macos)
 [![Linux](https://img.shields.io/badge/Linux-FCC624)](#linux)
+<br>
 [![AUR](https://img.shields.io/aur/version/homekeeper-bin?label=AUR)](https://aur.archlinux.org/packages/homekeeper-bin)
 [![Scoop](https://img.shields.io/scoop/v/homekeeper-app?bucket=https://github.com/erayaydin/bucket&label=Scoop)](https://github.com/erayaydin/bucket)
 [![Homebrew](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2Ferayaydin%2Fhomebrew-tap%2Fmain%2FCasks%2Fhomekeeper-app.rb&search=version%20%22(%5B%5E%22%5D%2B)%22&replace=v%241&label=Homebrew)](https://github.com/erayaydin/homebrew-tap)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Catches the litterbugs dumping junk in your home folder.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/pending-dark.png">
+  <img src="docs/screenshots/pending-light.png" width="800" alt="Homekeeper's Pending view: new dotfiles in ~ and new folders in ~/.config, each with Allow, Reveal, Trash and Accept buttons">
+</picture>
+
+[Install](#install) · [How it works](#how-it-works) · [The app](#the-app) ·
+[The command line](#the-command-line) · [Configuration](#configuration) ·
+[Contributing](CONTRIBUTING.md)
+
+</div>
 
 Apps love leaving files and folders where they should not: `~/.something`
 here, a cache folder there. Homekeeper watches the folders you pick and tells
 you when something new appears in them. You then accept it, allow it by a
 rule, or move it to the trash.
 
-It runs on Linux, macOS and Windows, uses each system's own file events
-(nothing is polled), and comes as a tray app with a window, or as a command
-line tool with a background service for those who want neither.
+- **Cross-platform.** Runs on Linux, macOS and Windows, using each system's
+  own file events: nothing is polled.
+- **Two ways to run it.** A tray app with a window, or a command line tool
+  with a background service for setups without a tray.
+- **Rules you can share.** Allow rules use `.gitignore` syntax and live in
+  one `config.toml` you can carry between machines.
+- **Quiet.** Short-lived files are ignored, and entries that arrive together
+  share one notification.
 
 ## How it works
 
@@ -44,9 +66,6 @@ Homekeeper comes in two parts; install one or both:
 - **The command line tool**, `homekeeper`, can run the same watcher as a
   background service, for setups without a tray.
 
-Every release on the [releases page](https://github.com/erayaydin/homekeeper/releases)
-has installers for each system, and the command line tool on its own.
-
 ### Windows
 
 With [Scoop](https://scoop.sh):
@@ -56,10 +75,6 @@ scoop bucket add erayaydin https://github.com/erayaydin/bucket
 scoop install erayaydin/homekeeper-app   # the app
 scoop install erayaydin/homekeeper       # the command line tool
 ```
-
-Or download from the releases page: `Homekeeper_…_x64-setup.exe` or
-`Homekeeper_…_x64_en-US.msi` for the app, `homekeeper-…-x86_64-windows.zip`
-for the command line tool.
 
 The builds are not signed yet: when Windows says "Windows protected your PC",
 choose More info → Run anyway.
@@ -73,9 +88,7 @@ brew install --cask erayaydin/tap/homekeeper-app   # the app
 brew install erayaydin/tap/homekeeper              # the command line tool
 ```
 
-Or download from the releases page: `Homekeeper_…_universal.dmg` for the
-app, `homekeeper-…-universal-macos.tar.gz` for the command line tool. Both
-run on Apple Silicon and Intel Macs.
+Both run on Apple Silicon and Intel Macs.
 
 > [!WARNING]
 > The builds are not signed yet, so macOS says Apple could not verify
@@ -95,16 +108,29 @@ yay -S homekeeper-bin   # the release build
 yay -S homekeeper       # or build it from source
 ```
 
-Elsewhere, download from the releases page: `Homekeeper_…_amd64.AppImage`,
-`.deb` or `.rpm` for the app, `homekeeper-…-x86_64-linux.tar.gz` for the
-command line tool. The command line tool is also in the Homebrew formula
-above, which works on Linux too.
+Elsewhere, use the AppImage, `.deb` or `.rpm` from the downloads below. The
+command line tool is also in the Homebrew formula above, which works on Linux
+too.
+
+### Downloads
+
+Every [release](https://github.com/erayaydin/homekeeper/releases/latest) has:
+
+| System | The app | The command line tool |
+|---|---|---|
+| Windows | `Homekeeper_…_x64-setup.exe` or `Homekeeper_…_x64_en-US.msi` | `homekeeper-…-x86_64-windows.zip` |
+| macOS | `Homekeeper_…_universal.dmg` | `homekeeper-…-universal-macos.tar.gz` |
+| Linux | `Homekeeper_…_amd64.AppImage`, `.deb` or `.rpm` | `homekeeper-…-x86_64-linux.tar.gz` |
+
+The app keeps itself up to date, except the `.deb` and `.rpm`: install a
+newer release's package over them. Copies from Scoop, Homebrew or the AUR are
+updated by those.
 
 ### From source
 
 You need Rust (the version in `rust-toolchain.toml`), and for the app also
 Node.js, pnpm and just (`mise install` sets these up) and, on Linux, the
-libraries listed under [Development](#development).
+libraries listed in [CONTRIBUTING.md](CONTRIBUTING.md#set-up).
 
 ```sh
 git clone https://github.com/erayaydin/homekeeper
@@ -192,30 +218,10 @@ watched folder, a trailing `/` matches folders only, `*`, `?`, `[abc]`,
 `{a,b}` and `**` are wildcards, and `!rule` takes a rule back. An allowed
 folder covers everything inside it.
 
-## Development
+## Contributing
 
-Tools come from [mise](https://mise.jdx.dev) (`mise install`) and Rust's
-version from `rust-toolchain.toml`; tasks run with [just](https://just.systems):
-
-| Recipe | What it does |
-|---|---|
-| `just build` / `just test` / `just lint` | Build, test and lint the core and the CLI |
-| `just run ARGS` | Run the CLI |
-| `just ui-install`, then `just app-dev` | Run the tray app, reloading the UI as it changes |
-| `just app-lint` | Check the UI, and lint and test the app |
-| `just app-build` | Build the app's installers |
-| `just changeset` | Describe a change for the next release |
-
-Building the app on Linux needs WebKitGTK 4.1, an AppIndicator library and
-librsvg (on Debian and Ubuntu: `libwebkit2gtk-4.1-dev`,
-`libayatana-appindicator3-dev`, `librsvg2-dev`).
-
-### Releases
-
-Changes that users notice come with a changeset (`just changeset`). On
-`main`, CI collects them into a "version packages" pull request. Merging it
-creates a draft GitHub release with the changelog and builds every installer
-into it; publishing the draft releases the version.
+Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md)
+covers setting up, the checks to run, and how changes are released.
 
 ## License
 
