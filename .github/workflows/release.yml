@@ -25,6 +25,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The changelog names the commit that added each changeset; in a
+          # shallow clone changesets fetches more history, which needs the
+          # credentials left out above.
+          fetch-depth: 0
       - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
       - run: rustup toolchain install
       - run: just install
