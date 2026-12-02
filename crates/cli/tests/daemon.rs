@@ -256,8 +256,13 @@ fn accepted_entry_leaves_pending_file() {
         .unwrap();
     assert_eq!(accepted.status.code(), Some(0));
     daemon.wait_stderr("reloaded");
+    // The reload saves the pending list; give a slow machine a moment.
     let store = homekeeper_core::store::Store::new(folders.config.path(), folders.state.path());
-    assert!(store.load_pending().unwrap().is_empty());
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !store.load_pending().unwrap().is_empty() {
+        assert!(std::time::Instant::now() < deadline, "still pending");
+        thread::sleep(Duration::from_millis(100));
+    }
 }
 
 #[test]

@@ -406,7 +406,10 @@ fn watch_files(
         }
         let relevant = path == config_file
             || config_target.as_ref() == Some(&path)
-            || path.parent() == Some(baselines.as_path());
+            // Only finished baselines: a save writes `….txt.tmp` first, and
+            // reloading on that would read the old baseline.
+            || (path.parent() == Some(baselines.as_path())
+                && path.extension().is_some_and(|extension| extension == "txt"));
         if relevant {
             let _ = sender.send(Message::FilesChanged);
         }
