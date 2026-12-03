@@ -1,5 +1,17 @@
 # homekeeper
 
+## 0.3.0
+
+### Minor Changes
+
+- 54a4594: Clicking a notification opens the app at what it is about: new entries open Pending, and a new version opens Settings.
+
+### Patch Changes
+
+- f9d89fd: `homekeeper daemon` prints an error once, not twice, when it cannot start.
+- e5e0c08: When both the app and the background service start at login, each now says so: Settings → Start at login mentions the installed service, and `homekeeper service install` mentions the app. You need just one of them.
+- 09cf1eb: The background service no longer restarts over and over when the app is already watching: it notes that the app watches and stops until the next login. Run `homekeeper service install` again to update an installed service.
+
 ## 0.2.0
 
 ### Minor Changes
