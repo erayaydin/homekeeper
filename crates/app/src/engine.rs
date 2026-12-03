@@ -265,7 +265,13 @@ fn record(engine: &Engine, event: &Event) {
 /// Shows one notification per watched folder for `items`.
 fn notify(app: &AppHandle, home: &Path, items: &[PendingItem]) {
     for (title, body) in messages(items, Some(home)) {
-        let shown = app.notification().builder().title(title).body(body).show();
+        let shown = app
+            .notification()
+            .builder()
+            .title(title)
+            .body(body)
+            .extra(crate::VIEW, "pending")
+            .show();
         if let Err(error) = shown {
             eprintln!("warning: cannot show notifications: {error}");
         }

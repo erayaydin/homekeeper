@@ -9,13 +9,18 @@ mod updates;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, WindowEvent};
+use tauri_plugin_notification::NotificationExt;
 
 use crate::engine::Engine;
 use crate::updates::Updates;
 
 /// The app's name as people see it.
 const TITLE: &str = homekeeper_core::TITLE;
+
+/// The notification extra naming the view a click on it opens: `pending` or
+/// `settings`, as the UI calls them.
+const VIEW: &str = "view";
 
 /// The label of the window tauri.conf.json defines.
 const MAIN_WINDOW: &str = "main";
@@ -40,6 +45,8 @@ fn main() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let tray = tray(app.handle())?;
+            // Before any notification: those shown earlier report no clicks.
+            open_on_click(app.handle());
             Engine::start(app.handle(), tray.status);
             Updates::start(app.handle(), tray.menu, tray.update);
             if app.state::<Engine>().needs_setup() {
@@ -168,6 +175,31 @@ fn tray(app: &AppHandle) -> tauri::Result<Tray> {
         menu,
         update,
     })
+}
+
+/// Opens the window at a notification's view when the notification is
+/// clicked.
+fn open_on_click(app: &AppHandle) {
+    let handle = app.clone();
+    let registered = app.notification().on_action(move |action| {
+        if action.action_id() != "tap" {
+            return;
+        }
+        let view = action
+            .notification()
+            .and_then(|notification| notification.extra().get(VIEW))
+            .and_then(|view| view.as_str())
+            .unwrap_or("pending")
+            .to_owned();
+        let app = handle.clone();
+        let _ = handle.run_on_main_thread(move || {
+            show_window(&app);
+            let _ = app.emit_to(MAIN_WINDOW, "open-view", view);
+        });
+    });
+    if let Err(error) = registered {
+        eprintln!("warning: clicking a notification will not open {TITLE}: {error}");
+    }
 }
 
 /// Shows the window and brings it to the front.

@@ -259,6 +259,7 @@ impl Updates {
             .builder()
             .title(format!("{title} {version} is available"))
             .body("Install it from the tray menu or Settings.")
+            .extra(crate::VIEW, "settings")
             .show();
         if let Err(error) = shown {
             eprintln!("warning: cannot show notifications: {error}");

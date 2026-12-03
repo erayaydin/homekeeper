@@ -49,9 +49,19 @@
       .then((state) => (setup = state.needed))
       .catch(() => (setup = false));
     count();
-    const stop = listen("state-changed", count);
+    const stops = [
+      listen("state-changed", count),
+      // A click on a notification opens its view.
+      listen<string>("open-view", (event) => {
+        if (VIEWS.some((view) => view.id === event.payload)) {
+          current = event.payload;
+        }
+      }),
+    ];
     return () => {
-      stop.then((unlisten) => unlisten());
+      for (const stop of stops) {
+        stop.then((unlisten) => unlisten());
+      }
     };
   });
 </script>
