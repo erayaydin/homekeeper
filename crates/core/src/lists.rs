@@ -51,6 +51,24 @@ impl List {
             paths,
         })
     }
+
+    /// The list as saved: one path per line.
+    pub fn to_text(&self) -> String {
+        self.paths
+            .iter()
+            .map(|path| format!("{}\n", path.display()))
+            .collect()
+    }
+}
+
+/// Whether `name` can name a list, and so a file: letters, digits, `.`, `_`
+/// and `-`, not starting with `.`.
+pub fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('.')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
 /// The listed paths below one root, relative to it, with every folder above
@@ -186,6 +204,23 @@ mod tests {
                 text: ".zshenv".into()
             }
         );
+    }
+
+    #[test]
+    fn text_round_trips() {
+        let original = list(&["home/me/.zshenv", "home/me/.local/etc"]);
+        let parsed = List::parse("test", &original.to_text()).unwrap();
+        assert_eq!(parsed, original);
+    }
+
+    #[test]
+    fn names_are_plain_file_names() {
+        for name in ["chezmoi", "yadm-2", "work.dots", "a_b"] {
+            assert!(valid_name(name), "{name}");
+        }
+        for name in ["", ".hidden", "a/b", r"a\b", "my list", "..", "ü"] {
+            assert!(!valid_name(name), "{name}");
+        }
     }
 
     #[cfg(windows)]

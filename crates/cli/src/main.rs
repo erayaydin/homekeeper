@@ -9,6 +9,7 @@ macro_rules! say {
 
 mod alert;
 mod daemon;
+mod lists;
 mod service;
 mod watch;
 
@@ -168,6 +169,17 @@ enum Command {
         /// Watched folders to take it for [default: all]
         roots: Vec<PathBuf>,
     },
+
+    /// Show, set or delete allow lists: paths another tool manages here.
+    ///
+    /// A listed path, and every folder above it, is known like a baseline
+    /// entry, so what a dotfiles manager puts in a watched folder is not
+    /// reported. Lists are about this machine and live in the state folder.
+    /// Without an action, shows each list and how many paths it has.
+    Lists {
+        #[command(subcommand)]
+        action: Option<lists::Action>,
+    },
 }
 
 /// Something new was found.
@@ -256,6 +268,7 @@ fn run(cli: Cli) -> Result<u8, String> {
         Command::Resume => resume(&store),
         Command::Init { watch } => init(&store, &watch),
         Command::Baseline { roots } => baseline(&store, &roots),
+        Command::Lists { action } => lists::run(&store, action),
     }
 }
 
@@ -457,6 +470,19 @@ fn status(store: &Store) -> Result<u8, String> {
     let roots = load_roots(store)?;
     say!("folders  {}", roots.len());
     say!("pending  {}", still_pending(store, &roots)?.len());
+    let lists = store.load_lists().map_err(|error| error.to_string())?;
+    let lists: Vec<String> = lists
+        .iter()
+        .map(|list| format!("{} ({})", list.name, lists::paths(list.paths.len())))
+        .collect();
+    say!(
+        "lists    {}",
+        if lists.is_empty() {
+            "none".to_owned()
+        } else {
+            lists.join(", ")
+        }
+    );
     Ok(0)
 }
 

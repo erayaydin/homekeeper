@@ -204,6 +204,28 @@ impl Store {
         self.state_dir.join("lists")
     }
 
+    /// The file of the allow list `name`.
+    pub fn list_path(&self, name: &str) -> PathBuf {
+        self.lists_dir().join(format!("{name}.txt"))
+    }
+
+    /// Saves `list`, replacing the one with its name in one step.
+    pub fn save_list(&self, list: &List) -> Result<(), StoreError> {
+        let path = self.list_path(&list.name);
+        replace_file(&path, list.to_text().as_bytes())
+            .map_err(|source| StoreError::Write { path, source })
+    }
+
+    /// Deletes the allow list `name`. Returns whether there was one.
+    pub fn remove_list(&self, name: &str) -> Result<bool, StoreError> {
+        let path = self.list_path(name);
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(source) => Err(StoreError::Write { path, source }),
+        }
+    }
+
     /// Reads every allow list (`*.txt` in [`Store::lists_dir`]), sorted by
     /// name. No folder means no lists.
     pub fn load_lists(&self) -> Result<Vec<List>, StoreError> {
@@ -578,6 +600,21 @@ mod tests {
         let names: Vec<&str> = lists.iter().map(|list| list.name.as_str()).collect();
         assert_eq!(names, ["chezmoi", "yadm"]);
         assert_eq!(lists[0].paths, [zshenv]);
+    }
+
+    #[test]
+    fn saves_and_removes_lists() {
+        let state = tempfile::tempdir().unwrap();
+        let store = Store::new("config", state.path());
+        let list = List {
+            name: "chezmoi".into(),
+            paths: vec![absolute("home/me/.zshenv")],
+        };
+        store.save_list(&list).unwrap();
+        assert_eq!(store.load_lists().unwrap(), [list]);
+        assert!(store.remove_list("chezmoi").unwrap());
+        assert!(!store.remove_list("chezmoi").unwrap());
+        assert!(store.load_lists().unwrap().is_empty());
     }
 
     #[test]
