@@ -1,11 +1,13 @@
 //! Checking the roots of a config for new entries, and taking their
 //! baselines.
 
+use std::fs;
 use std::path::PathBuf;
 
 use crate::allow::{AllowError, Allowlist, Case};
 use crate::baseline::Baseline;
 use crate::config::{Config, Root};
+use crate::lists::{List, Listed};
 use crate::scan::{Problems, find_new, take_baseline};
 use crate::store::{Store, StoreError};
 use crate::walk::{Entry, ReadError};
@@ -43,11 +45,13 @@ pub fn check_root(
     let baseline = store.load_baseline(&root.path, case)?;
     let has_baseline = baseline.is_some();
     let baseline = baseline.unwrap_or_else(|| Baseline::new(case));
+    let listed = listed(root, &store.load_lists()?, case);
     let (new, unreadable) = find_new(
         &root.path,
         root.recursive,
         &allow,
         &baseline,
+        &listed,
         &other_roots(config, root),
     )?;
     Ok(RootCheck {
@@ -83,6 +87,15 @@ pub fn baseline_root(
 pub fn allowlist(config: &Config, root: &Root, case: Case) -> Result<Allowlist, AllowError> {
     let rules = config.allow.iter().chain(&root.allow).map(String::as_str);
     Allowlist::new(rules, case)
+}
+
+/// The paths of `lists` below `root`, as configured or with symlinks
+/// resolved.
+pub fn listed(root: &Root, lists: &[List], case: Case) -> Listed {
+    let real = fs::canonicalize(&root.path).ok();
+    let mut paths = vec![root.path.as_path()];
+    paths.extend(real.as_deref());
+    Listed::new(&paths, lists, case)
 }
 
 /// The paths of every other root, so a walk of `root` skips the ones nested

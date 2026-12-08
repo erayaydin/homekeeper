@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 
 use crate::allow::{Allowlist, Case};
 use crate::baseline::Baseline;
-use crate::check::{CheckError, allowlist};
+use crate::check::{CheckError, allowlist, listed};
 use crate::config::{Config, Root};
+use crate::lists::Listed;
 use crate::pending::{Pending, PendingItem};
 use crate::store::Store;
 
@@ -23,6 +24,15 @@ pub struct WatchedRoot {
     pub baseline: Baseline,
     /// Whether a baseline was saved; without one, `baseline` is empty.
     pub has_baseline: bool,
+    /// Paths of the allow lists below the root: known, like the baseline.
+    pub listed: Listed,
+}
+
+impl WatchedRoot {
+    /// Whether `relative` is in the baseline or on an allow list.
+    pub fn knows(&self, relative: &Path) -> bool {
+        self.baseline.contains(relative) || self.listed.contains(relative)
+    }
 }
 
 /// An entry that is new: not allowed and not in its root's baseline.
@@ -45,9 +55,11 @@ impl Roots {
         Self { roots }
     }
 
-    /// Loads every root of `config` with its rules and saved baseline. A root
-    /// whose real path cannot be found keeps its configured path.
+    /// Loads every root of `config` with its rules, saved baseline and the
+    /// paths of the allow lists below it. A root whose real path cannot be
+    /// found keeps its configured path.
     pub fn load(config: &Config, store: &Store, case: Case) -> Result<Self, CheckError> {
+        let lists = store.load_lists()?;
         let mut roots = Vec::with_capacity(config.roots.len());
         for root in &config.roots {
             let baseline = store.load_baseline(&root.path, case)?;
@@ -57,6 +69,7 @@ impl Roots {
                 allow: allowlist(config, root, case)?,
                 has_baseline: baseline.is_some(),
                 baseline: baseline.unwrap_or_else(|| Baseline::new(case)),
+                listed: listed(root, &lists, case),
             });
         }
         Ok(Self { roots })
@@ -74,9 +87,10 @@ impl Roots {
     /// `is_dir` is whether `path` itself is a folder.
     ///
     /// Walks down from the root: an allowed entry covers everything inside
-    /// it; a baseline entry is known, and in a recursive root its contents
-    /// are checked too; the first entry that is neither is the new one. So a
-    /// path inside a new folder makes the folder new, not the path.
+    /// it; a baseline or listed entry is known, and in a recursive root its
+    /// contents are checked too; the first entry that is neither is the new
+    /// one. So a path inside a new folder makes the folder new, not the
+    /// path.
     pub fn classify(&self, path: &Path, is_dir: bool) -> Option<NewItem> {
         let (index, relative) = self.locate(path)?;
         let root = &self.roots[index];
@@ -89,7 +103,7 @@ impl Roots {
             if root.allow.allows(&prefix, prefix_is_dir) {
                 return None;
             }
-            if !root.baseline.contains(&prefix) {
+            if !root.knows(&prefix) {
                 return Some(NewItem {
                     root: index,
                     path: prefix,
@@ -121,8 +135,7 @@ impl Roots {
                 self.find(&item.root)
                     .and_then(|index| self.get(index))
                     .is_some_and(|root| {
-                        !root.allow.allows(&item.path, item.is_dir)
-                            && !root.baseline.contains(&item.path)
+                        !root.allow.allows(&item.path, item.is_dir) && !root.knows(&item.path)
                     })
             })
             .collect()
@@ -191,6 +204,7 @@ impl Roots {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lists::List;
 
     fn absolute(slashed: &str) -> PathBuf {
         let root = if cfg!(windows) { r"C:\" } else { "/" };
@@ -219,6 +233,19 @@ mod tests {
             allow: Allowlist::new(allow.iter().copied(), Case::Sensitive).unwrap(),
             baseline: known,
             has_baseline: true,
+            listed: Listed::empty(Case::Sensitive),
+        }
+    }
+
+    /// `watched`, with `listed` (absolute) on an allow list.
+    fn listing(path: &str, recursive: bool, listed: &[&str]) -> WatchedRoot {
+        let list = List {
+            name: "test".into(),
+            paths: listed.iter().map(|path| absolute(path)).collect(),
+        };
+        WatchedRoot {
+            listed: Listed::new(&[&absolute(path)], [&list], Case::Sensitive),
+            ..watched(path, recursive, &[], &[])
         }
     }
 
@@ -331,6 +358,52 @@ mod tests {
             .map(|item| item.path)
             .collect();
         assert_eq!(left, [relative("new")]);
+    }
+
+    #[test]
+    fn listed_entry_and_folders_above_it_are_not_new() {
+        let roots = Roots::new(vec![listing(
+            "home/me",
+            false,
+            &["home/me/.local/etc/nvim/init.lua"],
+        )]);
+        assert_eq!(roots.classify(&absolute("home/me/.local"), true), None);
+        assert_eq!(
+            roots.classify(&absolute("home/me/.junk"), false),
+            new(0, ".junk", false)
+        );
+    }
+
+    #[test]
+    fn recursive_checks_inside_listed_folders() {
+        let roots = Roots::new(vec![listing(
+            "home/me/.config",
+            true,
+            &["home/me/.config/nvim/init.lua"],
+        )]);
+        assert_eq!(
+            roots.classify(&absolute("home/me/.config/nvim/init.lua"), false),
+            None
+        );
+        assert_eq!(
+            roots.classify(&absolute("home/me/.config/nvim/lazy-lock.json"), false),
+            new(0, "nvim/lazy-lock.json", false)
+        );
+    }
+
+    #[test]
+    fn still_pending_leaves_out_listed_items() {
+        let roots = Roots::new(vec![listing("home/me", false, &["home/me/.zshenv"])]);
+        let mut pending = Pending::default();
+        for name in [".zshenv", ".junk"] {
+            pending.insert(&absolute("home/me"), &relative(name), false);
+        }
+        let left: Vec<_> = roots
+            .still_pending(&pending)
+            .into_iter()
+            .map(|item| item.path)
+            .collect();
+        assert_eq!(left, [relative(".junk")]);
     }
 
     #[test]

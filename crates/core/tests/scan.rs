@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use homekeeper_core::allow::{Allowlist, Case};
 use homekeeper_core::baseline::Baseline;
+use homekeeper_core::lists::{List, Listed};
 use homekeeper_core::scan::{find_new, take_baseline};
 use homekeeper_core::walk::Entry;
 use tempfile::TempDir;
@@ -47,7 +48,8 @@ fn new_skipping(
     baseline: &Baseline,
     skip: &[PathBuf],
 ) -> Vec<String> {
-    let (new, unreadable) = find_new(root, recursive, allow, baseline, skip).unwrap();
+    let listed = Listed::empty(Case::Sensitive);
+    let (new, unreadable) = find_new(root, recursive, allow, baseline, &listed, skip).unwrap();
     assert!(unreadable.is_empty(), "{unreadable:?}");
     new.iter().map(show).collect()
 }
@@ -123,6 +125,34 @@ fn recursive_finds_new_entries_in_known_folders() {
         new(root.path(), true, &allow, &baseline),
         ["Documents/fresh", "Documents/sub/"]
     );
+}
+
+#[test]
+fn listed_entries_are_known_and_their_folders_still_checked() {
+    let root = tree(&[]);
+    let allow = allow(&[]);
+    let baseline = baseline(root.path(), true, &allow);
+    add(
+        root.path(),
+        &[
+            ".zshenv",
+            ".config/nvim/init.lua",
+            ".config/nvim/lazy-lock.json",
+            ".junk",
+        ],
+    );
+    let list = List {
+        name: "chezmoi".into(),
+        paths: vec![
+            root.path().join(".zshenv"),
+            root.path().join(".config").join("nvim").join("init.lua"),
+        ],
+    };
+    let listed = Listed::new(&[root.path()], [&list], Case::Sensitive);
+    let (new, unreadable) = find_new(root.path(), true, &allow, &baseline, &listed, &[]).unwrap();
+    assert!(unreadable.is_empty(), "{unreadable:?}");
+    let new: Vec<String> = new.iter().map(show).collect();
+    assert_eq!(new, [".config/nvim/lazy-lock.json", ".junk"]);
 }
 
 #[test]

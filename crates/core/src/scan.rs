@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::allow::{Allowlist, Case};
 use crate::baseline::{Baseline, BaselineError};
+use crate::lists::Listed;
 use crate::walk::{Entry, ReadError, Step, walk};
 
 /// What a scan could not do, without stopping it.
@@ -44,20 +45,21 @@ pub fn take_baseline(
     Ok((baseline, problems))
 }
 
-/// Entries that neither `allow` allows nor `baseline` holds. A new folder is
-/// reported alone, not with its contents.
+/// Entries that neither `allow` allows nor `baseline` or `listed` holds. A
+/// new folder is reported alone, not with its contents.
 pub fn find_new(
     root: &Path,
     recursive: bool,
     allow: &Allowlist,
     baseline: &Baseline,
+    listed: &Listed,
     skip: &[PathBuf],
 ) -> Result<(Vec<Entry>, Vec<ReadError>), ReadError> {
     let mut new = Vec::new();
     let unreadable = walk(root, recursive, skip, |entry| {
         if allow.allows(&entry.path, entry.is_dir) {
             Step::Prune
-        } else if baseline.contains(&entry.path) {
+        } else if baseline.contains(&entry.path) || listed.contains(&entry.path) {
             Step::Descend
         } else {
             new.push(entry.clone());

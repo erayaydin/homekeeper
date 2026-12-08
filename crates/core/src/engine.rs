@@ -185,6 +185,7 @@ impl Engine {
             root.root.recursive,
             &root.allow,
             &root.baseline,
+            &root.listed,
             &skip,
         ) {
             Ok(found) => found,
@@ -222,6 +223,7 @@ mod tests {
     use crate::allow::{Allowlist, Case};
     use crate::baseline::Baseline;
     use crate::config::Root;
+    use crate::lists::Listed;
     use crate::roots::WatchedRoot;
 
     const SETTLE: Duration = Duration::from_secs(3);
@@ -246,6 +248,7 @@ mod tests {
             allow: Allowlist::new(["*.log"], Case::Sensitive).unwrap(),
             baseline: Baseline::new(Case::Sensitive),
             has_baseline: true,
+            listed: Listed::empty(Case::Sensitive),
         };
         Engine::new(Roots::new(vec![root]), SETTLE, Pending::default())
     }

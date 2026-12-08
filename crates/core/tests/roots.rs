@@ -37,3 +37,21 @@ fn classifies_paths_under_real_root_path() {
     assert_eq!(item.path, std::path::Path::new(".junk"));
     assert_eq!(roots.get(item.root).unwrap().root.path, link);
 }
+
+#[test]
+fn load_reads_allow_lists() {
+    let root = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let store = Store::new(state.path(), state.path());
+    fs::create_dir_all(store.lists_dir()).unwrap();
+    let managed = root.path().join(".zshenv");
+    fs::write(
+        store.lists_dir().join("chezmoi.txt"),
+        format!("{}\n", managed.display()),
+    )
+    .unwrap();
+    let roots = Roots::load(&config(root.path()), &store, Case::Sensitive).unwrap();
+    let real = fs::canonicalize(root.path()).unwrap();
+    assert_eq!(roots.classify(&real.join(".zshenv"), false), None);
+    assert!(roots.classify(&real.join(".junk"), false).is_some());
+}
