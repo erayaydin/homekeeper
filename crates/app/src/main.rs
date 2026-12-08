@@ -63,6 +63,7 @@ fn main() {
             commands::remove_rule,
             commands::rules,
             commands::baseline,
+            commands::lists,
             commands::folders,
             commands::add_folder,
             commands::remove_folder,

@@ -278,15 +278,22 @@ fn notify(app: &AppHandle, home: &Path, items: &[PendingItem]) {
     }
 }
 
-/// Watches the config and state folders, so the status line follows the
-/// config, the pending list and the pause, whoever changes them. An engine
+/// Watches the config, state and allow list folders, so the status line
+/// and the window follow the config, the pending list, the pause and the
+/// allow lists, whoever changes them. An engine
 /// that is not set up or failed starts again when the config changes, e.g.
 /// after the first-run setup.
 fn watch_files(app: &AppHandle, store: &Store) -> Option<FolderWatcher> {
     let _ = fs::create_dir_all(store.config_dir());
     let _ = fs::create_dir_all(store.state_dir());
     let real = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-    let folders = vec![real(store.config_dir()), real(store.state_dir())];
+    let _ = fs::create_dir_all(store.lists_dir());
+    let lists = real(&store.lists_dir());
+    let folders = vec![
+        real(store.config_dir()),
+        real(store.state_dir()),
+        lists.clone(),
+    ];
     let config_file = store.config_path().file_name().map(ToOwned::to_owned);
     let watched = [
         store.config_path(),
@@ -297,7 +304,10 @@ fn watch_files(app: &AppHandle, store: &Store) -> Option<FolderWatcher> {
     let app = app.clone();
     let started = FolderWatcher::start(&folders, move |path| {
         let name = path.file_name().map(ToOwned::to_owned);
-        if !watched.contains(&name) {
+        // Finished lists only, not the `….txt.tmp` a save writes first.
+        let list = path.parent() == Some(lists.as_path())
+            && path.extension().is_some_and(|extension| extension == "txt");
+        if !watched.contains(&name) && !list {
             return;
         }
         let Some(engine) = app.try_state::<Engine>() else {

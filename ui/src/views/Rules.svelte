@@ -15,14 +15,20 @@
     folders: { root: string; rootShown: string; rules: string[] }[];
   };
 
+  type AllowList = { name: string; paths: number; changed: number | null };
+
   let rules: Rules = $state({ global: [], folders: [] });
+  let lists: AllowList[] = $state([]);
   let busy = $state(false);
   /** The rule being typed per card: by folder, `""` for every folder. */
   let drafts: Record<string, string> = $state({});
 
   async function load() {
     try {
-      rules = await invoke<Rules>("rules");
+      [rules, lists] = await Promise.all([
+        invoke<Rules>("rules"),
+        invoke<AllowList[]>("lists"),
+      ]);
     } catch (failure) {
       toast.error(String(failure));
     }
@@ -52,6 +58,10 @@
 
   const remove = (root: string | null, rule: string) =>
     act("remove_rule", { root, rule }, `Removed ${rule}`);
+
+  const paths = (count: number) => `${count} ${count === 1 ? "path" : "paths"}`;
+  const when = (at: number) =>
+    new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 
   onMount(() => {
     load();
@@ -119,6 +129,29 @@
   </header>
 
   {@render card("Every folder", "Apply to all watched folders.", null, rules.global)}
+  <div class="space-y-3 rounded-lg border p-4">
+    <div>
+      <h3 class="text-sm font-medium">Allow lists</h3>
+      <p class="text-muted-foreground text-sm">
+        Paths other tools manage on this machine, such as a dotfiles manager. Listed paths and the
+        folders above them are known. Set with <code class="font-mono">homekeeper lists set</code>.
+      </p>
+    </div>
+    {#if lists.length === 0}
+      <p class="text-muted-foreground text-sm">No lists.</p>
+    {:else}
+      <ul class="divide-y text-sm">
+        {#each lists as list (list.name)}
+          <li class="flex items-baseline justify-between gap-4 py-1.5">
+            <span class="font-mono">{list.name}</span>
+            <span class="text-muted-foreground tabular-nums">
+              {paths(list.paths)}{#if list.changed !== null}, updated {when(list.changed)}{/if}
+            </span>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </div>
   {#each rules.folders as folder (folder.root)}
     {@render card(folder.rootShown, "Apply to this folder only.", folder.root, folder.rules)}
   {/each}

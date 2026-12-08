@@ -229,6 +229,41 @@ pub fn rules(engine: State<'_, Engine>) -> Result<Rules, String> {
     })
 }
 
+/// An allow list, as the UI shows it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AllowList {
+    name: String,
+    /// How many paths it has.
+    paths: usize,
+    /// When it last changed, in milliseconds since the Unix epoch.
+    changed: Option<u64>,
+}
+
+#[tauri::command]
+pub fn lists(engine: State<'_, Engine>) -> Result<Vec<AllowList>, String> {
+    let store = engine.store();
+    let lists = store.load_lists().map_err(|error| error.to_string())?;
+    Ok(lists
+        .into_iter()
+        .map(|list| AllowList {
+            changed: modified(&store.list_path(&list.name)),
+            paths: list.paths.len(),
+            name: list.name,
+        })
+        .collect())
+}
+
+/// When the file at `path` last changed, in milliseconds since the Unix
+/// epoch.
+fn modified(path: &Path) -> Option<u64> {
+    let time = std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()?;
+    let since = time.duration_since(std::time::UNIX_EPOCH).ok()?;
+    u64::try_from(since.as_millis()).ok()
+}
+
 /// The entries in the watched folder's baseline, with `/` between folders.
 #[tauri::command]
 pub fn baseline(engine: State<'_, Engine>, root: String) -> Result<Vec<String>, String> {
