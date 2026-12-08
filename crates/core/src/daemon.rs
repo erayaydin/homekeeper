@@ -366,8 +366,8 @@ fn watching(engine: &Engine, failed: usize) -> usize {
     engine.roots().len().saturating_sub(failed)
 }
 
-/// Watches the config file, the baseline folder and the pause file, so the
-/// daemon reloads or pauses when they change. A symlinked config is watched
+/// Watches the config file, the baseline and allow list folders and the
+/// pause file, so the daemon reloads or pauses when they change. A symlinked config is watched
 /// where it points too. When this fails, the daemon runs without reloading.
 fn watch_files(
     store: &Store,
@@ -378,6 +378,9 @@ fn watch_files(
     let baselines = store.state_dir().join("baseline");
     let _ = fs::create_dir_all(&baselines);
     let baselines = real(&baselines);
+    let lists = store.lists_dir();
+    let _ = fs::create_dir_all(&lists);
+    let lists = real(&lists);
     let config_dir = real(store.config_dir());
     let config_file = config_dir.join(
         store
@@ -393,7 +396,7 @@ fn watch_files(
             .file_name()
             .expect("the pause path has a file name"),
     );
-    let mut folders: Vec<PathBuf> = vec![config_dir, baselines.clone(), state_dir];
+    let mut folders: Vec<PathBuf> = vec![config_dir, baselines.clone(), lists.clone(), state_dir];
     if let Some(parent) = config_target.as_deref().and_then(Path::parent) {
         folders.push(parent.to_owned());
     }
@@ -404,12 +407,16 @@ fn watch_files(
             let _ = sender.send(Message::PauseChanged);
             return;
         }
+        // Only finished files: a save writes `….txt.tmp` first, and
+        // reloading on that would read the old one.
+        let finished = |folder: &Path| {
+            path.parent() == Some(folder)
+                && path.extension().is_some_and(|extension| extension == "txt")
+        };
         let relevant = path == config_file
             || config_target.as_ref() == Some(&path)
-            // Only finished baselines: a save writes `….txt.tmp` first, and
-            // reloading on that would read the old baseline.
-            || (path.parent() == Some(baselines.as_path())
-                && path.extension().is_some_and(|extension| extension == "txt"));
+            || finished(&baselines)
+            || finished(&lists);
         if relevant {
             let _ = sender.send(Message::FilesChanged);
         }

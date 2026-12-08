@@ -281,6 +281,28 @@ fn accepted_entry_leaves_pending_file() {
 }
 
 #[test]
+fn listed_entry_leaves_pending_file() {
+    let folders = Folders::new(&[".zshenv"]);
+    let daemon = Daemon::start(&folders);
+    assert_eq!(daemon.next_line(), folders.path(".zshenv"));
+    let mut set = folders
+        .homekeeper(&["lists", "set", "chezmoi"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let paths = format!("{}\n", folders.path(".zshenv"));
+    std::io::Write::write_all(&mut set.stdin.take().unwrap(), paths.as_bytes()).unwrap();
+    assert!(set.wait().unwrap().success());
+    daemon.wait_stderr("reloaded");
+    let store = homekeeper_core::store::Store::new(folders.config.path(), folders.state.path());
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !store.load_pending().unwrap().is_empty() {
+        assert!(std::time::Instant::now() < deadline, "still pending");
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
 fn watches_root_added_to_config() {
     let folders = Folders::new(&[]);
     let daemon = Daemon::start(&folders);
