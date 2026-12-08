@@ -56,6 +56,9 @@ rule, or move it to the trash.
 - **Accept** keeps an entry on this machine (it joins the baseline).
 - **Allow** adds a rule to the config, in `.gitignore` syntax, so matching
   entries are fine on every machine that uses the config.
+- **Allow lists** hold paths another tool manages on this machine, such as
+  a dotfiles manager: what it puts in a watched folder is not reported. See
+  [Allow lists](#allow-lists).
 
 ## Install
 
@@ -149,7 +152,7 @@ Homekeeper lives in the tray. Its menu shows the current state, such as
 |---|---|
 | Pending | New entries: accept, allow, reveal in the file manager, or trash |
 | Folders | Add and remove watched folders, make one recursive, take a baseline again |
-| Rules | Allow rules for every folder and per folder; browse each baseline |
+| Rules | Allow rules for every folder and per folder; allow lists; browse each baseline |
 | Activity | What happened since the app started |
 | Settings | Theme, start at login, updates, pausing alerts, timing |
 
@@ -171,8 +174,9 @@ homekeeper service install    # watch in the background, from every login
 | `allow RULE… --root PATH` / `--global` | Allow entries by rule, in the config |
 | `watch add PATH [--recursive]` / `rm PATH` / `list` | Manage watched folders |
 | `baseline [PATH]…` | Take the baseline again, accepting everything there now |
+| `lists` / `lists set NAME` / `lists rm NAME` | Show allow lists, replace one with the paths on stdin, delete one |
 | `pause [DURATION]` / `resume` | Pause alerts, e.g. `pause 30m`; new entries are shown when the pause ends |
-| `status` | Whether the daemon runs, and how many folders and pending entries there are |
+| `status` | Whether the daemon runs, how many folders and pending entries there are, and the allow lists |
 | `service install` / `uninstall` / `start` / `stop` / `status` | Run the daemon as a user service (systemd, launchd or Task Scheduler) |
 
 Only one of them watches at a time: when the daemon already runs, the app
@@ -184,9 +188,10 @@ set to start at login, the app's Settings and `service install` say so.
 ## Configuration
 
 `config.toml` is meant to be edited, and to be shared between machines. The
-baselines and the pending list are about one machine, so they live apart:
+baselines, the pending list and the allow lists are about one machine, so
+they live apart:
 
-| System | `config.toml` | Baselines and pending list |
+| System | `config.toml` | Baselines, pending list, allow lists |
 |---|---|---|
 | Linux | `$XDG_CONFIG_HOME/homekeeper` (`~/.config/homekeeper`) | `$XDG_STATE_HOME/homekeeper` (`~/.local/state/homekeeper`) |
 | macOS | `~/Library/Application Support/homekeeper` | the same |
@@ -219,6 +224,36 @@ Watch paths may start with `~` and use environment variables: `$NAME`,
 watched folder, a trailing `/` matches folders only, `*`, `?`, `[abc]`,
 `{a,b}` and `**` are wildcards, and `!rule` takes a rule back. An allowed
 folder covers everything inside it.
+
+### Allow lists
+
+A dotfiles manager puts files in watched folders on purpose. Instead of
+allowing them one by one, let it tell Homekeeper what it manages:
+
+```sh
+# chezmoi
+chezmoi managed --path-style=absolute | homekeeper lists set chezmoi
+
+# yadm
+yadm list -a | sed "s|^|$HOME/|" | homekeeper lists set yadm
+
+# a bare git repository
+git -C "$HOME" --git-dir="$HOME/.dotfiles" --work-tree="$HOME" \
+  -c core.quotePath=false ls-files | sed "s|^|$HOME/|" |
+  homekeeper lists set dotfiles
+```
+
+A list is one absolute path per line. A listed path, and every folder above
+it, is known like the baseline; what is inside a listed folder is not, so a
+new file there is still reported in a recursive watched folder. Lists are
+saved in the state folder as `lists/<name>.txt`. A running daemon or app
+picks up a changed list by itself, so run the command again after the tool
+changes what it manages, for example from a chezmoi hook.
+
+`lists set` refuses input without paths, so a failed command before the
+pipe keeps the old list; `homekeeper lists rm NAME` deletes one. Git
+escapes names with non-ASCII letters unless `core.quotePath` is off: run
+`yadm gitconfig core.quotePath false` once for yadm.
 
 ## Contributing
 
