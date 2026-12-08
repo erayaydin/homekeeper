@@ -13,6 +13,7 @@ pub mod daemon;
 pub mod edit;
 pub mod engine;
 pub mod expand;
+pub mod lists;
 pub mod login;
 pub mod pause;
 pub mod pending;

@@ -93,10 +93,15 @@ impl Baseline {
     }
 
     fn key(&self, encoded: &str) -> String {
-        match self.case {
-            Case::Sensitive => encoded.to_owned(),
-            Case::Insensitive => encoded.to_lowercase(),
-        }
+        fold(encoded, self.case)
+    }
+}
+
+/// `encoded` as a lookup key: lowercased when `case` is insensitive.
+pub(crate) fn fold(encoded: &str, case: Case) -> String {
+    match case {
+        Case::Sensitive => encoded.to_owned(),
+        Case::Insensitive => encoded.to_lowercase(),
     }
 }
 

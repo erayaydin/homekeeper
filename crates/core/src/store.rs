@@ -6,6 +6,7 @@
 //! <state dir>/           written by Homekeeper, about this machine only
 //!   baseline/<root name>-<hash>.txt
 //!   pending.json
+//!   lists/<name>.txt     allow lists, written by other tools
 //!   lock                 held while the config or baselines are rewritten
 //!   daemon.lock          held by the running daemon, holding its PID
 //!   paused               while alerts are paused
@@ -19,6 +20,7 @@ use std::path::{Path, PathBuf};
 use crate::allow::Case;
 use crate::baseline::{Baseline, BaselineError};
 use crate::config::{Config, ConfigError};
+use crate::lists::{List, ListError};
 use crate::pause::Pause;
 use crate::pending::{Pending, PendingError};
 
@@ -59,6 +61,12 @@ pub enum StoreError {
         path: PathBuf,
         #[source]
         source: BaselineError,
+    },
+    #[error("{}: {source}", path.display())]
+    List {
+        path: PathBuf,
+        #[source]
+        source: ListError,
     },
     #[error("{}: {source}", path.display())]
     Pending {
@@ -189,6 +197,50 @@ impl Store {
         Baseline::parse(&text, case)
             .map(Some)
             .map_err(|source| StoreError::Baseline { path, source })
+    }
+
+    /// The folder of the allow lists.
+    pub fn lists_dir(&self) -> PathBuf {
+        self.state_dir.join("lists")
+    }
+
+    /// Reads every allow list (`*.txt` in [`Store::lists_dir`]), sorted by
+    /// name. No folder means no lists.
+    pub fn load_lists(&self) -> Result<Vec<List>, StoreError> {
+        let dir = self.lists_dir();
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(source) => return Err(StoreError::Read { path: dir, source }),
+        };
+        let mut lists = Vec::new();
+        for entry in entries {
+            let path = entry
+                .map_err(|source| StoreError::Read {
+                    path: dir.clone(),
+                    source,
+                })?
+                .path();
+            if path.extension().is_none_or(|extension| extension != "txt") {
+                continue;
+            }
+            let Some(name) = path.file_stem().and_then(|stem| stem.to_str()) else {
+                continue;
+            };
+            let text = match fs::read_to_string(&path) {
+                Ok(text) => text,
+                // Removed since the folder was listed.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(source) => return Err(StoreError::Read { path, source }),
+            };
+            let list = List::parse(name, &text).map_err(|source| StoreError::List {
+                path: path.clone(),
+                source,
+            })?;
+            lists.push(list);
+        }
+        lists.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(lists)
     }
 
     /// Waits for and takes the state lock, so only one process at a time
@@ -502,5 +554,43 @@ mod tests {
         let path = store().baseline_path(&absolute(""));
         let name = path.file_name().unwrap().to_str().unwrap();
         assert!(name.starts_with("root-"), "{name}");
+    }
+
+    #[test]
+    fn no_lists_folder_means_no_lists() {
+        let state = tempfile::tempdir().unwrap();
+        let store = Store::new("config", state.path());
+        assert!(store.load_lists().unwrap().is_empty());
+    }
+
+    #[test]
+    fn loads_finished_lists_by_name() {
+        let state = tempfile::tempdir().unwrap();
+        let store = Store::new("config", state.path());
+        let dir = store.lists_dir();
+        fs::create_dir_all(&dir).unwrap();
+        let zshenv = absolute("home/me/.zshenv");
+        fs::write(dir.join("yadm.txt"), "").unwrap();
+        fs::write(dir.join("chezmoi.txt"), format!("{}\n", zshenv.display())).unwrap();
+        fs::write(dir.join("chezmoi.txt.tmp"), "half written").unwrap();
+        fs::write(dir.join("notes.md"), "not a list").unwrap();
+        let lists = store.load_lists().unwrap();
+        let names: Vec<&str> = lists.iter().map(|list| list.name.as_str()).collect();
+        assert_eq!(names, ["chezmoi", "yadm"]);
+        assert_eq!(lists[0].paths, [zshenv]);
+    }
+
+    #[test]
+    fn invalid_list_names_its_file() {
+        let state = tempfile::tempdir().unwrap();
+        let store = Store::new("config", state.path());
+        let dir = store.lists_dir();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("bad.txt"), ".zshenv\n").unwrap();
+        let error = store.load_lists().unwrap_err();
+        assert!(
+            matches!(&error, StoreError::List { path, .. } if path == &dir.join("bad.txt")),
+            "{error}"
+        );
     }
 }
